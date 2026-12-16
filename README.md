@@ -6,7 +6,7 @@ Có hai cách dùng, chung một bản đồ:
 
 | | Dành cho | Lấy ở đâu |
 | --- | --- | --- |
-| **App CodeMap** (Windows) | Ai muốn mở cửa sổ, chọn project, bấm Dựng là xem | **[Tải bộ cài ở trang Releases](../../releases/latest)** → hướng dẫn: [app/README.md](app/README.md) |
+| **App CodeMap** (Windows) | Ai muốn mở cửa sổ, chọn project, bấm Dựng là xem | **[Tải bộ cài ở trang Releases](https://github.com/DoVanMinh123/CodeMap/releases/latest)** → hướng dẫn: [app/README.md](app/README.md) |
 | **Skill `iw-code-map`** | Ai dùng Claude Code / Codex: hỏi AI, AI tự tra bản đồ | Thư mục [`iw-code-map`](iw-code-map) → hướng dẫn: [iw-code-map/references/README.md](iw-code-map/references/README.md) |
 
 App tự báo khi có bản mới: bấm **Cài đặt** là lên bản mới, bản đồ giữ nguyên.

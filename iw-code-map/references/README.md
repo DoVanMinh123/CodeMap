@@ -4,7 +4,7 @@
 
 CodeMap đọc code bằng chính compiler C# và đọc cả file prefab/scene của Unity, nên thấy được những chỗ tìm chữ (grep) bỏ sót: event gắn trong Inspector, script gắn trên prefab, Animation Event, `Invoke("Tên")`. Bạn hỏi qua **Claude Code** hoặc **Codex**, hoặc xem trên web. Công cụ chỉ đọc, không sửa gì trong repo.
 
-> Không muốn cài Python/.NET hay gõ lệnh? Dùng **app CodeMap** cho Windows: cùng bản đồ, cùng trang web, có sẵn mọi thứ, tự báo bản mới ([trang Releases](../../../../releases/latest), [hướng dẫn app](../../app/README.md)).
+> Không muốn cài Python/.NET hay gõ lệnh? Dùng **app CodeMap** cho Windows: cùng bản đồ, cùng trang web, có sẵn mọi thứ, tự báo bản mới ([trang Releases](https://github.com/DoVanMinh123/CodeMap/releases/latest), [hướng dẫn app](../../app/README.md)).
 
 [Cài đặt](#cài-đặt) · [Hỏi được gì](#hỏi-được-gì) · [Xem một thay đổi](#xem-một-thay-đổi) · [Trang web](#trang-web) · [Lệnh](#lệnh) · [Gặp lỗi?](#gặp-lỗi) · [Cập nhật, gỡ](#cập-nhật-đổi-chỗ-lưu-gỡ)
 
@@ -47,7 +47,7 @@ Repo cần là **git repo** để xem được thay đổi.
 
 ### 3. Cài skill
 
-Lấy mã từ repo GitHub của CodeMap: bấm **Code › Download ZIP** rồi giải nén, hoặc `git clone`. Trong đó có thư mục `iw-code-map`. Chép nó vào thư mục skill của AI bạn dùng (thay `<thư mục iw-code-map>` bằng đường dẫn tới thư mục đó, ví dụ `C:\Users\ban\Downloads\CodeMap\iw-code-map`):
+Lấy mã từ repo GitHub của CodeMap (https://github.com/DoVanMinh123/CodeMap): bấm **Code › Download ZIP** rồi giải nén, hoặc `git clone`. Trong đó có thư mục `iw-code-map`. Chép nó vào thư mục skill của AI bạn dùng (thay `<thư mục iw-code-map>` bằng đường dẫn tới thư mục đó, ví dụ `C:\Users\ban\Downloads\CodeMap\iw-code-map`):
 
 ```powershell
 robocopy "<thư mục iw-code-map>" "$env:USERPROFILE\.claude\skills\iw-code-map" /MIR   # cho Claude Code
