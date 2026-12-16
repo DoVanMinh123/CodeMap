@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="vi" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CodeMap</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22%3E%3Crect width=%2224%22 height=%2224%22 rx=%226%22 fill=%22%237c5cff%22/%3E%3Cg fill=%22none%22 stroke=%22white%22 stroke-width=%222%22 stroke-linecap=%22round%22%3E%3Cpath d=%22M8 8l4 8 4-8M8.6 7h6.8%22/%3E%3C/g%3E%3Cg fill=%22white%22%3E%3Ccircle cx=%227%22 cy=%227%22 r=%222.3%22/%3E%3Ccircle cx=%2217%22 cy=%227%22 r=%222.3%22/%3E%3Ccircle cx=%2212%22 cy=%2217%22 r=%222.3%22/%3E%3C/g%3E%3C/svg%3E">
+<script>
+  // Theme (dark/light), set before the page paints.
+  document.documentElement.dataset.theme = localStorage.getItem("cm.theme") || "dark";
+</script>
+<link rel="stylesheet" href="style.css">
+<script src="vendor/graphlib.min.js"></script>
+<script src="vendor/cytoscape.min.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="logo"><i class="ic ic-logo">◈</i></span>
+    <button class="brand-text proj-btn" id="projBtn" title="Mở project khác">
+      <div class="title">CodeMap</div>
+      <div class="sub"><span id="projectInfo">đang tải…</span> <span class="proj-caret">▾</span></div>
+    </button>
+    <span class="chip-time" id="mapTime" hidden></span>
+    <button class="stale-btn" id="staleBtn" hidden></button>
+  </div>
+  <div class="modes" id="modeSeg">
+    <button data-v="overview" title="Cả project ở mức class / prefab"><i class="ic ic-overview">◎</i> Toàn cảnh</button>
+    <button data-v="focus" title="Ai dùng một nút và nó dùng gì, chi tiết đến từng hàm"><i class="ic ic-focus">⌖</i> Quanh một nút</button>
+  </div>
+  <div class="search">
+    <input id="q" type="search" placeholder="Tìm class, hàm, prefab…" autocomplete="off" spellcheck="false">
+    <span class="kbd">/</span>
+    <div id="results" class="results" hidden></div>
+  </div>
+  <button class="icon-btn" id="themeBtn" title="Đổi nền sáng / tối">☾</button>
+  <button class="icon-btn" id="helpBtn" title="Hướng dẫn"><i class="ic ic-help">?</i></button>
+</header>
+
+<main>
+  <aside class="side">
+    <!-- whole-project view -->
+    <div id="sideOverview">
+      <details class="side-sec fold" data-fold="ov-view" open>
+        <summary class="side-title">Hiển thị</summary>
+        <div class="field-label">Tô màu theo <span class="tip" title="Feature: mỗi thư mục một màu, nhìn ra cụm theo feature. Loại: class / interface / prefab…">?</span></div>
+        <div class="seg full" id="colorSeg">
+          <button data-v="group">Feature</button>
+          <button data-v="kind">Loại</button>
+        </div>
+        <div class="field-label">Dây nối <span class="tip" title="Khi chọn: chỉ hiện dây của nút đang trỏ / đang chọn (gọn). Tất cả: hiện mờ mọi dây.">?</span></div>
+        <div class="seg full" id="edgeSeg">
+          <button data-v="focus">Khi chọn</button>
+          <button data-v="all">Tất cả</button>
+        </div>
+      </details>
+      <details class="side-sec fold" data-fold="ov-kind" open>
+        <summary class="side-title">Loại nút</summary>
+        <div class="list" id="kindList"></div>
+      </details>
+      <details class="side-sec fold" data-fold="ov-group" open>
+        <summary class="side-title">Feature <span class="mini"><button id="grpAll" title="Hiện lại mọi feature">hiện hết</button></span></summary>
+        <div class="list" id="groupList"></div>
+      </details>
+      <details class="side-sec fold" data-fold="ov-more">
+        <summary class="side-title">Tùy chọn khác</summary>
+        <div class="field-label">Kiểu dây <span class="tip" title="Cong mảnh: dây cong, mũi tên nhỏ, rê chuột lên dây để xem số chỗ dùng. Thẳng (cũ): kiểu trước đây, dây càng dày càng dùng nhiều.">?</span></div>
+        <div class="seg full" id="edgeStyleSeg">
+          <button data-v="curve">Cong mảnh</button>
+          <button data-v="straight">Thẳng (cũ)</button>
+        </div>
+        <label class="check"><input type="checkbox" id="ovUses"> Tính cả đọc/ghi field</label>
+        <button class="btn" id="relayoutBtn" title="Chạy lại thuật toán xếp nút (vài giây)"><i class="ic ic-refresh">↻</i> Xếp lại bố cục</button>
+      </details>
+    </div>
+
+    <!-- around one node -->
+    <div id="sideFocus" hidden>
+      <button class="btn back" id="backBtn" title="Quay lại nút trước"><i class="ic ic-back">←</i> Quay lại</button>
+      <div class="side-sec ctrl">
+        <div class="side-title">Mức <span class="tip" title="Chi tiết: từng hàm, field. Theo class: gộp mọi thành viên vào class (trả lời 'class nào dùng class này'). Tự động: class thì gộp, hàm thì chi tiết.">?</span></div>
+        <div class="seg full" id="levelSeg">
+          <button data-v="auto" class="on">Tự động</button>
+          <button data-v="detail">Chi tiết</button>
+          <button data-v="class">Class</button>
+        </div>
+      </div>
+      <div class="side-sec ctrl">
+        <div class="side-title">Hướng <span class="tip" title="Bên trái: ai gọi / dùng / gắn nút đang xem. Bên phải: nút đang xem gọi / dùng gì.">?</span></div>
+        <div class="seg full" id="dirSeg">
+          <button data-v="both" class="on">Cả hai</button>
+          <button data-v="in">Ai dùng</button>
+          <button data-v="out">Nó dùng</button>
+        </div>
+      </div>
+      <div class="side-sec ctrl">
+        <div class="side-title">Độ sâu <span class="tip" title="1 = hàng xóm trực tiếp. 2 = thêm một bước nữa (ai gọi những nơi gọi nó…), mỗi loại tối đa 6 nút.">?</span></div>
+        <div class="seg full" id="depthSeg">
+          <button data-v="1" class="on">1</button>
+          <button data-v="2">2</button>
+        </div>
+      </div>
+      <div class="side-sec ctrl">
+        <div class="side-title">Bố cục</div>
+        <div class="seg full" id="layoutSeg">
+          <button data-v="sides" class="on">Hai bên</button>
+          <button data-v="free">Tự do</button>
+        </div>
+        <div class="seg full" id="fEdgeSeg" style="margin-top:6px" title="Gọn: mỗi cặp nút một dây mảnh, dây đi vào cạnh hộp như sơ đồ nhánh; trỏ chuột vào hộp để xem các loại dây. Cũ: mỗi loại dây một đường, dày theo số lần.">
+          <button data-v="neat">Dây gọn</button>
+          <button data-v="old">Dây cũ</button>
+        </div>
+      </div>
+      <div class="side-sec ctrl">
+        <div class="side-title">Thư mục <span class="tip" title="Chỉ hiện hàng xóm trong thư mục này. Ô tìm kiếm cũng lọc theo.">?</span></div>
+        <select id="folder"><option value="">Tất cả</option></select>
+      </div>
+      <div class="side-sec">
+        <div class="side-title">Loại dây <span class="mini" id="kindCount"></span></div>
+        <div id="legend"></div>
+      </div>
+    </div>
+  </aside>
+  <div class="splitter" id="splitSide" role="separator" aria-orientation="vertical" tabindex="0" title="Kéo để đổi độ rộng khung trái · bấm đúp: về mặc định"></div>
+
+  <section class="stage">
+    <div id="sigma" class="view"></div>
+    <div id="cy" class="view" hidden></div>
+    <div id="notice" class="notice" hidden></div>
+    <div id="loading" class="loading" hidden>Đang tải…</div>
+    <div class="zoom">
+      <button class="icon-btn" id="zoomIn" title="Phóng to"><i class="ic ic-plus">+</i></button>
+      <button class="icon-btn" id="zoomOut" title="Thu nhỏ"><i class="ic ic-minus">−</i></button>
+      <button class="icon-btn" id="fitBtn" title="Vừa khung"><i class="ic ic-fit">⤢</i></button>
+    </div>
+    <div class="status" id="status"></div>
+    <div id="hover" class="hover" hidden></div>
+  </section>
+  <div class="splitter" id="splitPanel" role="separator" aria-orientation="vertical" tabindex="0" title="Kéo để đổi độ rộng khung phải · bấm đúp: về mặc định"></div>
+
+  <aside class="panel">
+    <div class="tabs" id="panelTabs">
+      <button data-v="info" class="on">Chi tiết</button>
+      <button data-v="code">Code <span class="cnt" id="codeCount"></span></button>
+      <button data-v="chat">Hỏi AI</button>
+    </div>
+    <div id="panel" class="tab-body"><div class="panel-empty">Bấm một nút để xem chi tiết.</div></div>
+    <div id="inspector" class="tab-body" hidden><div class="panel-empty">Chọn một nút để xem code và các chỗ dùng nó.</div></div>
+    <div id="chat" class="chat" hidden>
+      <div class="cm-bar" id="chatBar" hidden>
+        <span class="cm-bar-t" id="chatCount"></span>
+        <button class="cm-new" id="chatNew" title="Bắt đầu cuộc hỏi mới (AI quên các câu trước)"><i class="ic ic-plus">+</i>Cuộc mới</button>
+      </div>
+      <div class="chat-log" id="chatLog"></div>
+      <form class="cm-box" id="chatForm">
+        <label class="cm-ctx" id="chatCtx"><input type="checkbox" id="chatUseCtx" checked hidden><span id="chatCtxName"></span></label>
+        <textarea id="chatText" rows="1" placeholder="Hỏi về code…"></textarea>
+        <div class="cm-row">
+          <select class="cm-pill cm-model" id="chatModel"><option value="">Mặc định</option></select>
+          <label class="cm-pill cm-skill" id="chatSkillsLbl" title="Bật (nên dùng): AI theo luật trả lời và bộ kỹ năng review: xem thay đổi git, ảnh hưởng khi sửa, tìm lỗi, Unity, quảng cáo, vẽ sơ đồ.&#10;Tắt: kiểu hỏi đáp cũ, chỉ để so. Đổi thì bắt đầu cuộc mới."><input type="checkbox" id="chatSkills" checked hidden><i class="cm-dot"></i>Kỹ năng review</label>
+          <button class="cm-send" id="chatSend" type="submit" title="Gửi (Enter). Shift+Enter: xuống dòng"><i class="ic ic-send">➤</i></button>
+        </div>
+      </form>
+    </div>
+  </aside>
+</main>
+
+<div id="start" class="start" hidden></div>
+<div id="updCard" class="upd-card" hidden></div>
+<div id="updModal" class="modal" hidden>
+  <div class="modal-box rebuild-box">
+    <div class="modal-head">
+      <h3>Cập nhật CodeMap</h3>
+      <button class="icon-btn" data-close title="Đóng (Esc)"><i class="ic ic-close">✕</i></button>
+    </div>
+    <div class="help-body" id="updBody"></div>
+  </div>
+</div>
+
+<div id="codeModal" class="modal" hidden>
+  <div class="modal-box code-box">
+    <div class="modal-head">
+      <div class="code-file" id="codeFile"></div>
+      <div class="actions">
+        <a class="btn" id="codeVs" href="#" title="Mở file trong VS Code">Mở VS Code</a>
+        <button class="btn" id="codeCopy" title="Chép đường dẫn file:dòng">Chép</button>
+        <button class="icon-btn" data-close title="Đóng (Esc)"><i class="ic ic-close">✕</i></button>
+      </div>
+    </div>
+    <pre class="code" id="codeBody"></pre>
+  </div>
+</div>
+
+<div id="rebuildModal" class="modal" hidden>
+  <div class="modal-box rebuild-box">
+    <div class="modal-head">
+      <h3>Dựng lại bản đồ?</h3>
+      <button class="icon-btn" data-close title="Đóng (Esc)"><i class="ic ic-close">✕</i></button>
+    </div>
+    <div class="help-body">
+      <p id="rebuildWhy"></p>
+      <ul class="rebuild-files" id="rebuildFiles"></ul>
+      <p class="muted">Thường 10–25 giây (chỉ đọc lại phần đổi; lần đầu khoảng 1 phút). Trong lúc dựng vẫn xem bản đồ cũ được; xong trang tự tải lại.</p>
+      <div class="rebuild-actions">
+        <button class="btn" data-close>Thôi</button>
+        <button class="btn primary" id="rebuildGo">Dựng lại</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="helpModal" class="modal" hidden>
+  <div class="modal-box help-box">
+    <div class="modal-head">
+      <h3>Cách dùng</h3>
+      <button class="icon-btn" data-close title="Đóng (Esc)"><i class="ic ic-close">✕</i></button>
+    </div>
+    <div class="help-body">
+      <h4><i class="ic ic-overview">◎</i> Toàn cảnh</h4>
+      <ol>
+        <li>Mỗi chấm là một <b>class</b> hoặc <b>prefab / scene / asset</b>. Chấm to = được dùng nhiều.</li>
+        <li><b>Trỏ chuột</b> vào chấm: sáng các nút nối với nó. <b>Bấm</b>: giữ sáng và xem chi tiết bên phải. <b>Bấm đúp</b>: mở chế độ "Quanh một nút".</li>
+        <li>Thanh trái: tô màu theo feature hoặc loại, bật/tắt từng feature (rê chuột vào một feature rồi bấm <b>Chỉ hiện</b> để hiện riêng nó).</li>
+      </ol>
+      <h4><i class="ic ic-focus">⌖</i> Quanh một nút</h4>
+      <ol>
+        <li>Nút đậm ở giữa là thứ đang xem. <b>Bên trái</b> là ai dùng nó, <b>bên phải</b> là nó dùng gì.</li>
+        <li>Bấm 1 lần: xem chi tiết. Bấm đúp: vẽ lại quanh nút đó. Lọc mức, hướng, độ sâu, thư mục, loại dây ở thanh trái.</li>
+      </ol>
+      <h4>Đổi độ rộng khung</h4>
+      <p>Kéo mép giữa bản đồ và khung trái / khung phải để to ra, nhỏ lại (hoặc bấm vào mép rồi dùng phím ← →). Bấm đúp vào mép để về độ rộng mặc định. Độ rộng được nhớ cho lần mở sau.</p>
+      <h4>Khi sửa nút này</h4>
+      <p>Trong tab Chi tiết: <b>Ảnh hưởng tới đâu</b> = ai phụ thuộc vào nút, đi lên nhiều tầng (cả prefab/Inspector và gọi qua class cha). <b>Đường chạy tới đây</b> = bấm gì / màn nào / test nào thì code chạy tới nút này, kèm đường đi; bấm một bước để chuyển sang nó.</p>
+      <h4>Tab Code</h4>
+      <p>Khai báo của nút đang chọn và <b>các chỗ dùng nó</b> xếp chồng, dòng dùng được tô sáng. Một hàm dùng nhiều lần thì các dòng khác hiện cạnh <code>file:dòng</code>. Bấm tên để chuyển sang nút đó, bấm <code>file:dòng</code> để xem cả file.</p>
+      <h4>Màu</h4>
+      <div class="chips">
+        <span class="chip"><i class="dot" style="background:var(--type)"></i>class / struct / interface</span>
+        <span class="chip"><i class="dot" style="background:var(--method)"></i>hàm</span>
+        <span class="chip"><i class="dot" style="background:var(--data)"></i>field / property / event</span>
+        <span class="chip"><i class="dot" style="background:var(--asset)"></i>prefab / scene / asset</span>
+      </div>
+      <h4>Bản đồ không thấy</h4>
+      <p>Reflection, key Addressables, và chuỗi ghép lúc chạy (<code>Invoke("Show" + id)</code>).</p>
+      <p>Gọi bằng chuỗi hằng (<code>Invoke("Tên")</code>, <code>StartCoroutine("Tên")</code>, <code>SendMessage("Tên")</code>, <code>Resources.Load("a/b")</code>) thì <b>có</b>, vẽ bằng dây chấm chấm vì chỉ khớp theo tên.</p>
+      <p class="muted" id="helpStats"></p>
+    </div>
+  </div>
+</div>
+
+<script src="overview.js"></script>
+<script src="start.js"></script>
+<script src="app.js"></script>
+<script src="chat.js"></script>
+<script src="update.js"></script>
+</body>
+</html>

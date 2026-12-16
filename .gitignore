@@ -1,0 +1,18 @@
+# internal notes (stay on the maintainer's machine)
+/HANDOFF.md
+/PROGRESS.md
+/NOTES.md
+/docs/
+/release/
+
+# build outputs and tools
+/app/.venv/
+/app/.tools/
+/app/build/
+/app/dist/
+__pycache__/
+*.pyc
+
+# test leftovers
+/.tmp*
+/.claude/
