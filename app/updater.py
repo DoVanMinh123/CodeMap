@@ -1,13 +1,15 @@
 """Update check for the packaged app: GitHub Releases of the repo written into update.json at build time.
 
-  GET  /api/app-update            {enabled, current, available, latest, notes, page, state, progress, msg}
-                                  (asks GitHub at most once an hour; ?force=1 asks now)
-  POST /api/app-update-install    download CodeMap-Setup-<latest>.exe, check its size (and sha256 when GitHub gives
-                                  it), run it silently, quit the app; the installer puts the new version in place of
-                                  the old one and opens it again
+  GET  /api/app-update            {enabled, current, available, latest, notes, published, page, kind, mb, state,
+                                   progress, msg, checkError?}
+                                  ?force=1 asks GitHub now (else at most once an hour); ?peek=1 never asks
+  POST /api/app-update-install    {force?}: download CodeMap-Setup-<latest>.exe, check size + SHA-256 (GitHub's digest,
+                                  else the release's .sha256 file), run it silently, quit the app; the installer puts
+                                  the new version in place of the old one and opens it again. While a map builds or
+                                  an AI answers, it refuses (409, busy) unless force is set.
 
-Only the public "latest release" API and the release's own download link are used; no login, no data sent besides
-a plain User-Agent.
+Only the public "latest release" API and the release's own files are used; no login, nothing sent besides a plain
+User-Agent. The installer name must stay CodeMap-Setup-X.Y.Z.exe: installed versions find it by that name.
 """
 from __future__ import annotations
 
@@ -21,14 +23,16 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
 
 API = "https://api.github.com/repos/{repo}/releases/latest"
-UA = "CodeMap-app"
-ASSET_RE = re.compile(r"^CodeMap-Setup-(\d+)\.(\d+)\.(\d+)\.exe$")
-CHECK_EVERY = 3600
+ASSET = "CodeMap-Setup-{v}.exe"
+CHECK_EVERY = 3600          # seconds between automatic checks (60 unauthenticated API calls per hour per IP)
+FORCE_GAP = 10              # a forced check (button) again within this many seconds reuses the last answer
+MAX_BYTES = 1024 ** 3
 
 
 def _ver(s: str | None) -> tuple[int, ...] | None:
@@ -37,6 +41,7 @@ def _ver(s: str | None) -> tuple[int, ...] | None:
 
 
 def _trusted(url: str) -> bool:
+    """Where a release file may be served from after GitHub's redirect."""
     u = urlparse(url)
     return u.scheme == "https" and (u.hostname == "github.com" or (u.hostname or "").endswith(".githubusercontent.com"))
 
@@ -51,9 +56,53 @@ def read_repo() -> str | None:
     return repo if isinstance(repo, str) and re.match(r"^[\w.-]+/[\w.-]+$", repo) else None
 
 
+def summarize(data: dict, repo: str) -> dict:
+    """The latest-release JSON → what the app needs. Raises ValueError when it is not a usable release.
+    url = None (kind "page") when the release has no proper installer: the page then offers the GitHub page."""
+    if not isinstance(data, dict) or data.get("draft") or data.get("prerelease") or not _ver(data.get("tag_name")):
+        raise ValueError("GitHub không trả về bản phát hành hợp lệ.")
+    latest = ".".join(map(str, _ver(data["tag_name"])))
+    prefix = f"https://github.com/{repo}/releases/download/"
+    assets = [a for a in data.get("assets") or [] if isinstance(a, dict)]
+    by_name = {a.get("name"): a for a in assets if str(a.get("browser_download_url") or "").startswith(prefix)}
+    asset = by_name.get(ASSET.format(v=latest))
+    size = int((asset or {}).get("size") or 0)
+    if asset is not None and not 0 < size <= MAX_BYTES:
+        asset = None
+    page = str(data.get("html_url") or "")
+    out = {"latest": latest, "notes": str(data.get("body") or "")[:6000], "published": data.get("published_at"),
+           "page": page if page.startswith(f"https://github.com/{repo}/") else f"https://github.com/{repo}/releases",
+           "url": None, "size": 0, "sha256": None, "sha256_url": None}
+    if asset is not None:
+        digest = re.match(r"^sha256:([0-9a-fA-F]{64})$", str(asset.get("digest") or ""))
+        side = by_name.get(f"{asset['name']}.sha256")
+        out.update(url=asset["browser_download_url"], size=size, sha256=digest.group(1).lower() if digest else None,
+                   sha256_url=side["browser_download_url"] if side and not digest else None)
+    return out
+
+
+def friendly(ex: Exception) -> str:
+    """Error of a check, in words for the page."""
+    if isinstance(ex, urllib.error.HTTPError):
+        if ex.code == 404:
+            return "Chưa có bản phát hành nào trên GitHub."
+        if ex.code in (403, 429):
+            return "GitHub tạm giới hạn số lần kiểm tra. Thử lại sau ít phút."
+        return f"Không kiểm tra được cập nhật (GitHub trả về {ex.code})."
+    if isinstance(ex, (urllib.error.URLError, TimeoutError, ConnectionError)):
+        return "Không nối được GitHub (mạng hoặc proxy)."
+    if isinstance(ex, ValueError):
+        return str(ex) or "GitHub trả về dữ liệu lạ."
+    return f"{type(ex).__name__}: {ex}"
+
+
 class Updater:
-    def __init__(self, repo: str | None, current: str | None, quit_app):
-        self.repo, self.current, self.quit_app = repo, current, quit_app
+    def __init__(self, repo: str | None, current: str | None, quit_app, busy=lambda: "", urlopen=None, run=None):
+        """busy() → "" or why updating now would cut work short (a map building, an AI answering).
+        urlopen / run (subprocess.Popen) are swapped in by the tests."""
+        self.repo, self.current, self.quit_app, self.busy = repo, current, quit_app, busy
+        self.urlopen = urlopen or urllib.request.urlopen
+        self.run = run or (lambda args: subprocess.Popen(args, close_fds=True))
         self.lock = threading.Lock()
         self.checked_at, self.release, self.check_error = 0.0, None, ""
         self.state, self.progress, self.msg = "idle", 0, ""   # idle | downloading | starting | error
@@ -68,85 +117,109 @@ class Updater:
     def enabled(self) -> bool:
         return bool(self.repo and _ver(self.current))
 
-    # ---- check ---------------------------------------------------------------------------------------------------
-    def _fetch(self) -> dict | None:
-        req = urllib.request.Request(API.format(repo=self.repo),
-                                     headers={"Accept": "application/vnd.github+json", "User-Agent": UA})
-        with urllib.request.urlopen(req, timeout=8) as r:
-            data = json.loads(r.read())
-        latest = _ver(data.get("tag_name"))
-        asset = next((a for a in data.get("assets", []) if ASSET_RE.match(a.get("name", ""))), None)
-        if latest is None or asset is None or not _trusted(asset.get("browser_download_url", "")):
-            return None
-        digest = asset.get("digest") or ""
-        return {"latest": ".".join(map(str, latest)), "notes": (data.get("body") or "")[:6000],
-                "page": data.get("html_url") or f"https://github.com/{self.repo}/releases",
-                "url": asset["browser_download_url"], "size": int(asset.get("size") or 0),
-                "sha256": digest[7:].lower() if digest.startswith("sha256:") else None}
+    def _get(self, url: str, timeout: float, api: bool = False):
+        headers = {"User-Agent": f"CodeMap/{self.current}"}
+        if api:
+            headers.update({"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"})
+        return self.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout)
 
-    def info(self, force: bool = False) -> dict:
+    # ---- check ---------------------------------------------------------------------------------------------------
+    def info(self, force: bool = False, peek: bool = False) -> dict:
         out = {"enabled": self.enabled, "current": self.current, "state": self.state, "progress": self.progress,
                "msg": self.msg, "available": False}
         if not self.enabled:
             return out
         with self.lock:
-            if force or time.time() - self.checked_at > CHECK_EVERY:
+            age = time.time() - self.checked_at
+            if not peek and (age > CHECK_EVERY or (force and age > FORCE_GAP)):
                 try:
-                    self.release, self.check_error = self._fetch(), ""
-                except Exception as ex:  # noqa: BLE001 — offline, rate limit, no release yet: just no update shown
-                    self.check_error = f"{type(ex).__name__}: {ex}"
+                    with self._get(API.format(repo=self.repo), 15, api=True) as r:
+                        self.release, self.check_error = summarize(json.loads(r.read()), self.repo), ""
+                except Exception as ex:  # noqa: BLE001 — offline, rate limit, no release yet: no update shown
+                    self.check_error = friendly(ex)
                 self.checked_at = time.time()
-            rel = self.release
+            rel, err, at = self.release, self.check_error, self.checked_at
+        if at:
+            out["checkedAt"] = at
         if rel and _ver(rel["latest"]) > _ver(self.current):
-            out.update(available=True, latest=rel["latest"], notes=rel["notes"], page=rel["page"],
-                       mb=round(rel["size"] / 1048576))
-        if self.check_error:
-            out["checkError"] = self.check_error
+            out.update(available=True, latest=rel["latest"], notes=rel["notes"], published=rel["published"],
+                       page=rel["page"], kind="installer" if rel["url"] else "page",
+                       mb=max(1, round(rel["size"] / 1048576)) if rel["url"] else 0)
+        elif rel:
+            out["latest"] = rel["latest"]
+        if err:
+            out["checkError"] = err
         return out
 
     # ---- install -------------------------------------------------------------------------------------------------
-    def install(self) -> tuple[bool, str]:
-        info = self.info()
+    def install(self, force: bool = False) -> tuple[int, dict]:
+        """→ (HTTP status, body). 409 {busy} = work would be cut short: the page asks, then sends force."""
+        info = self.info(peek=True)
         if not info.get("available"):
-            return False, "Không có bản mới."
+            return 409, {"error": "Không có bản mới."}
+        if info.get("kind") != "installer":
+            return 409, {"error": "Bản này không có bộ cài cho Windows. Tải từ trang GitHub."}
+        why = "" if force else self.busy()
+        if why:
+            return 409, {"error": why, "busy": why}
         with self.lock:
             if self.state in ("downloading", "starting"):
-                return False, "Đang cập nhật rồi."
+                return 409, {"error": "Đang cập nhật rồi."}
             self.state, self.progress, self.msg = "downloading", 0, ""
         threading.Thread(target=self._run, args=(dict(self.release),), daemon=True).start()
-        return True, ""
+        return 200, {"ok": True}
+
+    def _expected_sha(self, rel: dict) -> str:
+        if rel["sha256"]:
+            return rel["sha256"]
+        if rel["sha256_url"]:
+            with self._get(rel["sha256_url"], 15) as r:
+                if not _trusted(r.geturl()):
+                    raise RuntimeError("link mã kiểm tra không phải của GitHub")
+                m = re.match(r"^([0-9a-fA-F]{64})\b", r.read(4096).decode("ascii", "replace").strip())
+            if m:
+                return m.group(1).lower()
+        raise RuntimeError("bản phát hành không có mã SHA-256 để kiểm tra file. Tải bộ cài từ trang GitHub")
 
     def _run(self, rel: dict):
+        part = None
         try:
+            expected = self._expected_sha(rel)
             folder = self.folder()
             folder.mkdir(parents=True, exist_ok=True)
-            final = folder / f"CodeMap-Setup-{rel['latest']}.exe"
+            final = folder / ASSET.format(v=rel["latest"])
             part = final.with_suffix(".part")
-            h = hashlib.sha256()
-            req = urllib.request.Request(rel["url"], headers={"User-Agent": UA})
-            with urllib.request.urlopen(req, timeout=30) as r, open(part, "wb") as f:
+            h, done = hashlib.sha256(), 0
+            with self._get(rel["url"], 30) as r, open(part, "wb") as f:
                 if not _trusted(r.geturl()):
                     raise RuntimeError("link tải không phải của GitHub")
-                total, done = rel["size"] or int(r.headers.get("Content-Length") or 0), 0
                 while True:
                     chunk = r.read(1 << 16)
                     if not chunk:
                         break
+                    done += len(chunk)
+                    if done > rel["size"]:
+                        raise RuntimeError("file tải về lớn hơn GitHub báo")
                     f.write(chunk)
                     h.update(chunk)
-                    done += len(chunk)
-                    if total:
-                        self.progress = min(99, done * 100 // total)
-            if rel["size"] and done != rel["size"]:
-                raise RuntimeError(f"tải thiếu ({done:,}/{rel['size']:,} byte)")
-            if rel["sha256"] and h.hexdigest() != rel["sha256"]:
-                raise RuntimeError("file tải về không khớp mã kiểm tra của GitHub")
+                    self.progress = min(99, done * 100 // rel["size"])
+            if done != rel["size"]:
+                raise RuntimeError(f"tải thiếu ({done:,}/{rel['size']:,} byte). Thử lại")
+            if h.hexdigest() != expected:
+                raise RuntimeError("mã SHA-256 của file tải về không khớp, đã hủy cài đặt")
             os.replace(part, final)
+            part = None
             self.state, self.progress, self.msg = "starting", 100, "Đang mở bộ cài…"
-            # silent install over the old version; the installer closes what is left of this app and opens the new one
-            subprocess.Popen([str(final), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"],
-                             close_fds=True)
+            # silent install over the old version; the installer closes what is left of this app and opens the new
+            # one (installer.iss [Run] … Check: WizardSilent). Changing these switches only affects the NEXT update:
+            # the running (old) app is the one that starts the installer.
+            self.run([str(final), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"])
             time.sleep(1.5)
             self.quit_app()
         except Exception as ex:  # noqa: BLE001
-            self.state, self.msg = "error", f"{type(ex).__name__}: {ex}"
+            self.state, self.msg = "error", str(ex) if isinstance(ex, RuntimeError) else friendly(ex)
+            if part is not None:
+                try:
+                    part.unlink()
+                except OSError:
+                    pass

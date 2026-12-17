@@ -1,20 +1,36 @@
-# Build the CodeMap app installer and publish it as a GitHub Release when a version tag is pushed:
-#   git tag v1.1.0 && git push origin v1.1.0
-# The app checks this repo's latest release on start and offers to install it.
+# Build the CodeMap app installer; publish it as a GitHub Release when a version tag is pushed:
+#   git tag -a v1.1.0 -m "release notes"  &&  git push origin main v1.1.0      (tag "1.1.0" works too)
+# Actions → Release → Run workflow = test build only (installer under Artifacts, no Release; its version is 0.0.0, so
+# installed it always offers the latest release: handy to try the update card).
+# The app checks this repo's latest release on start and offers to install it (app/updater.py).
 name: Release
 
 on:
+  workflow_dispatch:
   push:
-    tags: ["v*.*.*"]
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "[0-9]+.[0-9]+.[0-9]+"
 
 permissions:
-  contents: write
+  contents: read            # the release job alone may write
 
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+
+      - id: ver
+        name: Version from the tag
+        shell: pwsh
+        run: |
+          $v = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}".TrimStart("v") } else { "0.0.0" }
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { Write-Error "Tag phải dạng 1.2.3 hoặc v1.2.3"; exit 1 }
+          "version=$v" >> $env:GITHUB_OUTPUT
 
       - uses: actions/setup-python@v5
         with:
@@ -24,20 +40,54 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
+      - name: Tests (update check)
+        run: python -m unittest discover -s app/tests -v
+
       - name: Build app + installer
         shell: pwsh
-        run: |
-          $version = "${{ github.ref_name }}".TrimStart("v")
-          ./app/build.ps1 -Version $version -UpdateRepo "${{ github.repository }}"
+        run: ./app/build.ps1 -Version "${{ steps.ver.outputs.version }}" -UpdateRepo "${{ github.repository }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CodeMap-Setup
+          path: app/dist/CodeMap-Setup-${{ steps.ver.outputs.version }}.exe
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write       # create the Release and upload its files
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: CodeMap-Setup
+          path: release
+
+      - name: Checksums
+        working-directory: release
+        run: for f in *.exe; do sha256sum "$f" > "$f.sha256"; done
 
       - name: Publish release
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
-          $version = "${{ github.ref_name }}".TrimStart("v")
-          $setup = "app/dist/CodeMap-Setup-$version.exe"
-          git fetch --force origin "refs/tags/${{ github.ref_name }}:refs/tags/${{ github.ref_name }}"
-          $notes = (git tag -l --format='%(contents)' "${{ github.ref_name }}") -join "`n"
-          if (-not $notes.Trim()) { $notes = "CodeMap $version" }
-          gh release create "${{ github.ref_name }}" $setup --title "CodeMap $version" --notes "$notes"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # made by hand before: only add / replace the files
+            gh release upload "$TAG" release/* --clobber
+            exit 0
+          fi
+          # notes = the tag's message ("git tag -a … -m"); a tag without one gets notes from the commits
+          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+          git tag -l --format='%(contents)' "$TAG" > notes.md
+          if [ -n "$(tr -d '[:space:]' < notes.md)" ]; then notes=(--notes-file notes.md); else notes=(--generate-notes); fi
+          # draft → upload → publish: the app never sees a release without its installer
+          gh release create "$TAG" --draft --verify-tag --title "CodeMap $VERSION" "${notes[@]}"
+          gh release upload "$TAG" release/* --clobber
+          gh release edit "$TAG" --draft=false --latest

@@ -89,14 +89,23 @@ def main() -> int:
         if api._window is not None:
             api._window.destroy()
 
-    upd = updater.Updater(updater.read_repo(), runtime.app_version(), quit_app)
+    def busy() -> str:        # work an update would cut short (the page asks before going on)
+        rb = server.Handler.rebuilder
+        if rb is not None and rb.state in ("building", "waiting"):
+            return "Đang dựng bản đồ."
+        with server.Handler.live_lock:
+            if server.Handler.live_runs:
+                return "AI đang trả lời."
+        return ""
 
-    def install(_req):
-        ok, why = upd.install()
-        return ({"ok": True}, 200) if ok else ({"error": why}, 409)
+    upd = updater.Updater(updater.read_repo(), runtime.app_version(), quit_app, busy=busy)
+
+    def install(req):
+        code, body = upd.install(force=bool(isinstance(req, dict) and req.get("force")))
+        return body, code
 
     server.Handler.app_api = {
-        ("GET", "app-update"): lambda q: (upd.info(force=q.get("force") == "1"), 200),
+        ("GET", "app-update"): lambda q: (upd.info(force=q.get("force") == "1", peek=q.get("peek") == "1"), 200),
         ("POST", "app-update-install"): install,
     }
     api._window = webview.create_window("CodeMap", url, js_api=api, width=1440, height=900, min_size=(980, 620),

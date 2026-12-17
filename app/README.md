@@ -44,6 +44,15 @@ Cách xem từng chế độ (Toàn cảnh, Quanh một nút, Ảnh hưởng, Đ
 
 ---
 
+## Cập nhật
+
+Khi có bản mới, góc dưới bên phải hiện thẻ **"Có bản mới"**. Bấm **Xem** để đọc những gì thay đổi, rồi bấm **Cài đặt**: app tải bản mới, kiểm tra file, tự đóng, cài đè rồi mở lại. Bản đồ và cài đặt giữ nguyên. Nếu lúc đó app đang dựng bản đồ hoặc AI đang trả lời, app hỏi trước khi cài.
+
+- **Bỏ qua bản này:** app không nhắc bản đó nữa, tới bản sau mới nhắc.
+- **Kiểm tra ngay / tắt tự kiểm tra:** nút **?** → mục **Phiên bản** (ở đây cũng ghi bạn đang dùng bản nào).
+
+---
+
 ## Gỡ
 
 **Settings › Apps › Installed apps › CodeMap › Uninstall.**

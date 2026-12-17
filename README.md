@@ -16,17 +16,24 @@ App tự báo khi có bản mới: bấm **Cài đặt** là lên bản mới, b
 ```
 iw-code-map/          skill (SKILL.md, scripts/, assets/web, assets/indexer, references/README.md)
 app/                  app desktop: vỏ cửa sổ, đóng gói, bộ cài, tự cập nhật (BUILD.md)
-.github/workflows/    đẩy tag v*.*.* → GitHub build bộ cài và đăng Release
+.github/workflows/    đẩy tag vX.Y.Z → GitHub test, build bộ cài và đăng Release
 ```
 
 ## Phát hành bản mới
 
-1. Sửa code, commit, đẩy lên `main`.
-2. Đặt tag phiên bản và đẩy tag:
+1. Sửa code, commit, đẩy lên `main` (chỉ đẩy code thì không build).
+2. Đặt tag phiên bản và đẩy cả code lẫn tag:
    ```powershell
    git tag -a v1.1.0 -m "Những gì thay đổi (hiện trong hộp cập nhật của app)"
-   git push origin v1.1.0
+   git push origin main v1.1.0
    ```
-3. GitHub Actions build `CodeMap-Setup-1.1.0.exe` và đăng Release. App của mọi người thấy bản mới lần mở sau (hoặc trong vòng 3 giờ nếu đang mở).
+   Tag dạng `v1.1.0` hoặc `1.1.0`. Tag không có ghi chú thì GitHub tự lấy danh sách commit làm ghi chú.
+3. GitHub Actions chạy test, build `CodeMap-Setup-1.1.0.exe`, tạo Release dạng nháp, đưa bộ cài + file `.sha256` lên rồi mới công bố (app không bao giờ thấy Release thiếu bộ cài). App của mọi người thấy bản mới lần mở sau (hoặc trong vòng 6 giờ nếu đang mở); trong app cũng có nút **Kiểm tra cập nhật** (nút ? → Phiên bản).
+
+| Bạn làm gì | Kết quả |
+| --- | --- |
+| Đẩy code lên `main` | Không build |
+| Đẩy tag `vX.Y.Z` / `X.Y.Z` | Test, build, đăng Release; app nhận được bản mới |
+| Actions → Release → Run workflow | Chỉ build thử: bộ cài (bản 0.0.0) ở mục Artifacts, không đăng Release |
 
 Chi tiết build trên máy: [app/BUILD.md](app/BUILD.md).

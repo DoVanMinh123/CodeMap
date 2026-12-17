@@ -243,6 +243,15 @@
       <h4>Bản đồ không thấy</h4>
       <p>Reflection, key Addressables, và chuỗi ghép lúc chạy (<code>Invoke("Show" + id)</code>).</p>
       <p>Gọi bằng chuỗi hằng (<code>Invoke("Tên")</code>, <code>StartCoroutine("Tên")</code>, <code>SendMessage("Tên")</code>, <code>Resources.Load("a/b")</code>) thì <b>có</b>, vẽ bằng dây chấm chấm vì chỉ khớp theo tên.</p>
+      <div id="updHelp" hidden>
+        <h4>Phiên bản</h4>
+        <div class="upd-help">
+          <span id="updVer"></span>
+          <button class="btn" id="updCheck">Kiểm tra cập nhật</button>
+          <label class="upd-auto"><input type="checkbox" id="updAuto"> Tự kiểm tra bản mới</label>
+        </div>
+        <p class="muted" id="updResult"></p>
+      </div>
       <p class="muted" id="helpStats"></p>
     </div>
   </div>
