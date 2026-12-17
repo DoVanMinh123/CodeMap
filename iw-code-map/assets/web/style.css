@@ -159,7 +159,7 @@ code { font-family: var(--mono); font-size: var(--fs-sm); background: var(--card
 .kbd { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); font-size: var(--fs-xs); color: var(--muted); border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; pointer-events: none; }
 .results {
   position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 40;
-  background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg);
+  background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-lg);
   box-shadow: var(--shadow); max-height: 62vh; overflow: auto; padding: 4px;
 }
 .result { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 8px; cursor: pointer; }
@@ -607,8 +607,8 @@ select.cm-pill option, select.cm-pill optgroup { background: var(--card); color:
 
 /* =====================================================================================================
    BLOCK LOOK (default since 17/12): an original blocky pixel style in the spirit of block-building games
-   (no assets, fonts or logos of any game). Raised bevelled buttons, stone panels, a grass strip over a dirt header
-   by day, deep slate with ore sparkles by night. <html data-style="block|classic" data-theme="light|dark">.
+   (no assets, fonts or logos of any game). Raised bevelled buttons, stone panels, a sky header (clouds over a row of
+   grass by day, stars over stone by night; fx.js draws it). <html data-style="block|classic" data-theme="light|dark">.
    Colour roles: grass green = code (class), redstone red = what it does (method), gold = data, amethyst = screens /
    prefabs, lapis blue = links + main buttons, pink = your chat bubble, OK = green.
    ===================================================================================================== */
@@ -625,8 +625,7 @@ select.cm-pill option, select.cm-pill optgroup { background: var(--card); color:
   --glow: 0 0 0 2px rgba(47, 99, 201, .35);
   --hi: rgba(255, 255, 255, .55); --lo: rgba(0, 0, 0, .28);
   --shadow: 4px 4px 0 rgba(0, 0, 0, .25); --hard: 3px 3px 0 rgba(0, 0, 0, .28);
-  --head-bg: #7a5234; --head-ink: #fff7e6; --head-mute: #ead8bd; --head-line: #4e3320;
-  --strip: repeating-linear-gradient(90deg, #5fa83a 0 8px, #4f9130 8px 12px, #6dbb44 12px 20px, #55a034 20px 26px);
+  --head-bg: #ec9473; --head-line: #1e1e1e;
   --scroll: #b8b0a0; --grid-dot: #ddd5c0; --on-accent: #ffffff;
   color-scheme: light;
 }
@@ -643,8 +642,7 @@ select.cm-pill option, select.cm-pill optgroup { background: var(--card); color:
   --glow: 0 0 0 2px rgba(90, 162, 255, .4);
   --hi: rgba(255, 255, 255, .12); --lo: rgba(0, 0, 0, .45);
   --shadow: 4px 4px 0 rgba(0, 0, 0, .55); --hard: 3px 3px 0 rgba(0, 0, 0, .55);
-  --head-bg: #2b2f3a; --head-ink: #e9edf5; --head-mute: #aab2c3; --head-line: #0c0d11;
-  --strip: repeating-linear-gradient(90deg, #2b2f3a 0 10px, #343947 10px 14px, #4fd6d0 14px 16px, #2b2f3a 16px 30px, #f2b632 30px 32px, #343947 32px 44px, #ff5a4a 44px 46px, #2b2f3a 46px 58px);
+  --head-bg: #171d3d; --head-line: #0c0d11;
   --scroll: #474d5c; --grid-dot: #262a35; --on-accent: #08111f;
   color-scheme: dark;
 }
@@ -657,20 +655,25 @@ select.cm-pill option, select.cm-pill optgroup { background: var(--card); color:
 [data-style="block"] :is(.st-title, .st-card-t, .modal-head h3, .help-body h4, .p-name, .cm-empty-t, .sec-head, .v-head, .chat-h) { letter-spacing: 0; }
 [data-style="block"] .side-title { text-transform: none; letter-spacing: 0; font-size: var(--fs-md); color: var(--accent); font-weight: 700; }
 
-/* ---------- header: grass strip over dirt (day) / deep slate with ore sparkles (night) ---------- */
-[data-style="block"] .top { background: var(--head-bg); color: var(--head-ink); border-bottom: 3px solid var(--head-line); position: relative; padding-top: 6px; height: 58px; }
-[data-style="block"] .top::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 6px; background: var(--strip); }
-[data-style="block"] .top .sub, [data-style="block"] .top .proj-caret { color: var(--head-mute); }
-[data-style="block"] .title { font-size: 18px; font-weight: 800; text-shadow: 2px 2px 0 rgba(0, 0, 0, .45); }
+/* ---------- header: a sky (clouds by day, stars by night) over a row of grass / stone, drawn by fx.js on .sky ---------- */
+[data-style="block"] .top { background: var(--head-bg); color: var(--ink); border-bottom: 3px solid var(--head-line); position: relative; padding-bottom: 9px; height: 60px; }
+[data-style="block"] .top > :not(.sky) { position: relative; }   /* above the sky canvas (no z-index: the search list keeps its own) */
+.sky, .amb { display: none; }
+[data-style="block"] :is(.sky, .amb) { display: block; position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; image-rendering: pixelated; }
+/* every control on the sky is a solid block of its own, so the sky never shows through text (user, 17/12) */
+[data-style="block"] .top .sub, [data-style="block"] .top .proj-caret { color: var(--muted); }
+[data-style="block"] .title { font-size: 17px; font-weight: 800; text-shadow: none; }
+[data-style="block"] .proj-btn { margin: 0; padding: 2px 9px; background: var(--card); border: 2px solid var(--edge); border-radius: 0; box-shadow: var(--bevel); }
 [data-style="block"] .logo { background: var(--accent2); border: 2px solid var(--edge); border-radius: 0; box-shadow: var(--bevel); }
-[data-style="block"] .proj-btn:hover { background: rgba(255, 255, 255, .1); }
-[data-style="block"] .chip-time { color: var(--head-mute); border-color: rgba(255, 255, 255, .3); border-radius: 0; }
+[data-style="block"] .proj-btn:hover { background: var(--card2); }
+[data-style="block"] .chip-time { color: var(--muted); border: 2px solid var(--edge); border-radius: 0; background: var(--card); padding: 2px 8px; }
 [data-style="block"] .stale-btn { background: var(--method); color: #fff; border-radius: 0; border: 2px solid var(--edge); box-shadow: var(--bevel); text-shadow: 1px 1px 0 rgba(0, 0, 0, .35); }
-[data-style="block"] .stale-btn.busy, [data-style="block"] .stale-btn.err { background: transparent; color: #f2c94c; border-color: currentColor; box-shadow: none; }
-[data-style="block"] .modes { background: rgba(0, 0, 0, .25); border: 2px solid var(--edge); border-radius: 0; }
-[data-style="block"] .modes button { color: var(--head-mute); border-radius: 0; }
-[data-style="block"] .modes button:hover { color: #fff; }
-[data-style="block"] .modes button.on { background: #e8e8e8; color: #1e1e1e; box-shadow: inset 2px 2px 0 rgba(255, 255, 255, .7), inset -2px -2px 0 rgba(0, 0, 0, .3); }
+[data-style="block"] .stale-btn.busy, [data-style="block"] .stale-btn.err { background: var(--card); color: var(--warn); border-color: var(--edge); box-shadow: var(--bevel); text-shadow: none; }
+[data-style="block"] .stale-btn.err { color: var(--danger); }
+[data-style="block"] .modes { background: var(--card); border: 2px solid var(--edge); border-radius: 0; box-shadow: var(--bevel); }
+[data-style="block"] .modes button { color: var(--ink); border-radius: 0; }
+[data-style="block"] .modes button:hover { color: var(--accent); }
+[data-style="block"] .modes button.on { background: var(--accent); color: #fff; box-shadow: inset 2px 2px 0 rgba(255, 255, 255, .3), inset -2px -2px 0 rgba(0, 0, 0, .3); text-shadow: 1px 1px 0 rgba(0, 0, 0, .3); }
 [data-style="block"][data-theme="dark"] .modes button.on { background: var(--ore); color: #08201f; }
 [data-style="block"] .search input { background-color: var(--card); color: var(--ink); border: 2px solid var(--edge); border-radius: 0; box-shadow: inset 2px 2px 0 var(--lo); }
 [data-style="block"] .search input:focus { border-color: var(--data); box-shadow: inset 2px 2px 0 var(--lo), 0 0 0 2px rgba(242, 182, 50, .45); }
@@ -678,6 +681,26 @@ select.cm-pill option, select.cm-pill optgroup { background: var(--card); color:
 [data-style="block"] .top .icon-btn { background: #e8e8e8; color: #1e1e1e; border: 2px solid var(--edge); border-radius: 0; box-shadow: inset 2px 2px 0 rgba(255, 255, 255, .7), inset -2px -2px 0 rgba(0, 0, 0, .3); }
 [data-style="block"][data-theme="dark"] .top .icon-btn { background: #3a3f4d; color: #e9edf5; box-shadow: inset 2px 2px 0 rgba(255, 255, 255, .12), inset -2px -2px 0 rgba(0, 0, 0, .45); }
 [data-style="block"] .top .icon-btn:hover { color: var(--accent); }
+/* header layout (user, 17/12: "sắp xếp và thiết kế lại cho đẹp"): every plate 36 px high, centred over the sky
+   (the grass row below is padding), a hard drop shadow so each one stands off the sky; logo + project = one plate,
+   ☾ + ? = one pair */
+[data-style="block"] .top { height: 64px; padding: 0 16px 9px; gap: 12px; }
+[data-style="block"] .top { --plate: 3px 3px 0 rgba(0, 0, 0, .28); }
+[data-style="block"] .brand { gap: 0; }
+[data-style="block"] .logo { width: 36px; height: 36px; box-shadow: var(--bevel), var(--plate); }
+[data-style="block"] .proj-btn { height: 36px; display: flex; flex-direction: column; justify-content: center; padding: 0 11px 0 9px; border-left: 0; box-shadow: var(--bevel), var(--plate); }
+[data-style="block"] .title { font-size: 16px; line-height: 1.1; }
+[data-style="block"] .top .sub { font-size: 11px; line-height: 1.25; }
+[data-style="block"] .chip-time { height: 28px; display: inline-flex; align-items: center; margin-left: 10px; box-shadow: var(--plate); }
+[data-style="block"] .stale-btn { height: 28px; margin-left: 8px; padding: 0 10px; box-shadow: var(--bevel), var(--plate); }
+[data-style="block"] .modes { height: 36px; padding: 2px; gap: 2px; align-items: stretch; box-shadow: var(--bevel), var(--plate); }
+[data-style="block"] .modes button { padding: 0 12px; }
+[data-style="block"] .search input { height: 36px; box-shadow: inset 2px 2px 0 var(--lo), var(--plate); }
+[data-style="block"] .search input:focus { box-shadow: inset 2px 2px 0 var(--lo), 0 0 0 2px rgba(242, 182, 50, .45), var(--plate); }
+[data-style="block"] .top .icon-btn { width: 36px; height: 36px; font-size: 15px; }
+[data-style="block"] .top #themeBtn { box-shadow: inset 2px 2px 0 rgba(255, 255, 255, .7), inset -2px -2px 0 rgba(0, 0, 0, .3), var(--plate); }
+[data-style="block"] .top #helpBtn { margin-left: -12px; border-left-width: 0; width: 34px; box-shadow: inset 2px 2px 0 rgba(255, 255, 255, .7), inset -2px -2px 0 rgba(0, 0, 0, .3), var(--plate); }
+[data-style="block"][data-theme="dark"] .top :is(#themeBtn, #helpBtn) { box-shadow: inset 2px 2px 0 rgba(255, 255, 255, .12), inset -2px -2px 0 rgba(0, 0, 0, .45), var(--plate); }
 [data-style="block"] .results { border: 3px solid var(--edge); box-shadow: var(--shadow); border-radius: 0; }
 [data-style="block"] .result { border-radius: 0; }
 

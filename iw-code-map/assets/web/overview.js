@@ -40,7 +40,7 @@ function createOverview(deps) {
       return { ...d, VERTEX_SHADER_SOURCE: d.VERTEX_SHADER_SOURCE.replace(THICKNESS, fixed) };
     }
   }
-  const CURVATURE = 0.2, EDGE_SIZE = 2, EDGE_SIZE_HOVER = 3, EDGE_SIZE_ALL = 0.8;
+  const CURVATURE = 0.2, EDGE_SIZE = 2, EDGE_SIZE_HOVER = 3, EDGE_SIZE_ALL = 0.8, BLOCK_SCALE = 1.4;
   const { esc, css, kindVi, edgeVi, onSelect, onOpen, setStatus } = deps;
   const container = document.getElementById("sigma");
   const KINDS = ["class", "interface", "struct", "enum", "delegate", "prefab", "scene", "asset", "controller", "anim"];
@@ -100,6 +100,10 @@ function createOverview(deps) {
       dim: dark ? "#2a2e38" : "#d6cfbd", dimFill: dark ? "#22252e" : "#e8e2d2",
       dimSee: dark ? "rgba(42,46,56,0.7)" : "rgba(170,160,135,0.5)",
       edge: dark ? "rgba(170,180,200,0.13)" : "rgba(30,30,30,0.12)",
+      // "Tất cả": every line drawn — visible on the ground (0.12 / 0.8 px was almost invisible), still behind the dots.
+      // Solid colours already mixed with the ground: the curve shader shows a see-through colour as rgb ÷ alpha
+      // (brown at 0.34 came out orange, grey at 0.2 came out white).
+      edgeAll: dark ? "#4d5362" : "#8d8579", edgeAllSize: 1.5,
       edgeIn: css("--accent"), edgeOut: css("--accent2"),
       labelBg: dark ? "#2b2f3a" : "#fbf8f0", labelInk: dark ? "#e9edf5" : "#1e1e1e", labelLine: dark ? "#0c0d11" : "#1e1e1e",
       font: "'Segoe UI', system-ui, sans-serif",
@@ -212,12 +216,14 @@ function createOverview(deps) {
     const c = colorOf(a);
     // big dots: ink ring + a lighter inner ring (a bead); small ones: only a darker ring of their own colour (less noise)
     const big = a.size >= 6;
-    const res = { ...a, type: "stamp", color: big ? theme.ring : shade(c, theme.dark ? 0.55 : 0.6), inner: big ? tint(c, 0.4) : c, fillColor: c };
+    // the ink + shine rings eat into the bead, so it looked smaller than the old neon dot: draw it bigger
+    const size = a.size * BLOCK_SCALE;
+    const res = { ...a, type: "stamp", size, color: big ? theme.ring : shade(c, theme.dark ? 0.55 : 0.6), inner: big ? tint(c, 0.4) : c, fillColor: c };
     const focus = hovered || selected;
     const off = (litCat && catOf(a.k) !== litCat) || (focus && key !== focus && !lit.has(key));
     if (focus && (key === focus || lit.has(key))) {
       res.zIndex = 2; res.forceLabel = key === focus || named.has(key);
-      if (key === focus) { res.highlighted = true; res.size = a.size * 1.3 + 2; }
+      if (key === focus) { res.highlighted = true; res.size = size * 1.3 + 2; }
     }
     if (litCat && !off) res.zIndex = 2;
     if (off) {
@@ -241,7 +247,8 @@ function createOverview(deps) {
     }
     if (opt.edges === "all" && !focus) {
       if (key === hoveredEdge) return { ...a, type, curvature: CURVATURE, hidden: false, zIndex: 3, color: theme.edgeOut, size: curve ? EDGE_SIZE_HOVER : 2 };
-      return { ...a, type, curvature: CURVATURE, hidden: false, color: theme.edge, size: curve ? EDGE_SIZE_ALL : 0.6 };
+      return { ...a, type, curvature: CURVATURE, hidden: false, color: theme.edgeAll || theme.edge,
+        size: theme.edgeAllSize || (curve ? EDGE_SIZE_ALL : 0.6) };
     }
     return { ...a, hidden: true };
   }
@@ -374,11 +381,47 @@ function createOverview(deps) {
     updateStatus();
     if (fromClick) onSelect(graph.getNodeAttribute(key, "id"));
   }
-  function selectById(id) {
-    const key = keyOf.get(id);
-    if (!key || !graph) return false;
+  // The dot that stands for a node: itself (class / asset), else the class that holds it (a method, field, nested
+  // class…). owner = the node's "c" when known; otherwise the holder is read off the id ("M:Ns.Foo.Bar(int)" → Ns.Foo).
+  function locate(id, owner) {
+    if (!graph) return null;
+    for (const cand of [id, owner]) if (cand && keyOf.has(cand)) return keyOf.get(cand);
+    let rest = (owner || id || "").replace(/^[A-Z]:/, "").replace(/\(.*$/, "");
+    for (let i = rest.lastIndexOf("."); i > 0; i = rest.lastIndexOf(".")) {
+      rest = rest.slice(0, i);
+      const k = keyOf.get("T:" + rest);
+      if (k) return k;
+    }
+    return null;
+  }
+  function reveal(key) {   // a dot hidden by the sidebar filters is shown again
     const a = graph.getNodeAttributes(key);
     if (isHidden(a)) { opt.hiddenGroups.delete(a.grp); opt.hiddenKinds.delete(a.k); if (a.editor) opt.hideEditor = false; saveOpt(); buildSidebar(); }
+  }
+  // Search → fly the camera onto the dot (zoomed in, not framing all its links), then a ring pops from its rim.
+  function jumpTo(id, owner) {
+    const key = locate(id, owner);
+    if (!key) return false;
+    reveal(key);
+    select(key, false);
+    const d = renderer.getNodeDisplayData(key);
+    if (!d) return true;
+    const cam = renderer.getCamera();
+    const ratio = Math.min(cam.getState().ratio, 0.14);
+    const done = cam.animate({ x: d.x, y: d.y, ratio }, { duration: 700, easing: "cubicInOut" });
+    const pop = () => {
+      const dd = renderer.getNodeDisplayData(key);
+      if (!dd || !window.cmFx || selected !== key) return;
+      const vp = renderer.framedGraphToViewport(dd), r = container.getBoundingClientRect();
+      window.cmFx.pop(r.left + vp.x, r.top + vp.y, renderer.scaleSize(dd.size), dd.fillColor || dd.color);
+    };
+    if (done && done.then) done.then(pop); else setTimeout(pop, 720);
+    return true;
+  }
+  function selectById(id) {
+    const key = locate(id);
+    if (!key) return false;
+    reveal(key);
     select(key, false);
     // Frame the node and everything it is wired to (not just the node).
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -492,6 +535,7 @@ function createOverview(deps) {
     resize() { if (renderer) { renderer.resize(); renderer.refresh({ skipIndexation: true }); } },
     has: (id) => keyOf.has(id),
     selectById,
+    jumpTo,
     clearSelection() { if (renderer && selected) { selected = null; lit = new Set(); renderer.refresh({ skipIndexation: true }); updateStatus(); } },
     setTheme() {
       if (!renderer) return;

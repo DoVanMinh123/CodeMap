@@ -10,6 +10,7 @@
    cmFx.ambient(el) → {remove}        drifting block clouds (day) / twinkling stars (night) over el
    cmFx.sparkle(el)                   a short burst of sparkles around an element
    cmFx.swapTheme(apply, btn, toDark)
+   (always) the sky behind the header and life behind the map: scenery() at the end of this file
    cmFx.enabled(), cmFx.setEnabled(on) */
 
 const PX = 3;                                  // one canvas pixel = 3 screen pixels
@@ -391,6 +392,232 @@ function swapTheme(apply, btn, toDark) {
   kick();
 }
 
+/* ---------- the scenery (block look): a sky behind the header, life behind the map ----------
+   Header: sky bands with drifting clouds (day) / twinkling stars and now and then a shooting star (night), a row of
+   grass-on-dirt (day) / stone with ore (night) along the bottom edge, and a small miner who sometimes strolls along it.
+   Map: a few falling leaves and a butterfly (day) / fireflies (night), only where there is no graph (cloud
+   shadows were tried: cut around the graph they looked like grey glitches). Both canvases sit UNDER
+   the header controls and under the graph, never over text. Effects off / less motion = one still frame, no loop. */
+// day = late afternoon at sunset, night = evening (user, 17/12)
+const SKY = {
+  light: { bands: ["#d9788a", "#ec9473", "#f6b36a", "#fbd27a"], cloud: "#ffe6cf", cloudLow: "#f2b597", sun: "#ffe08a", sunCore: "#fff4c4" },
+  dark: { bands: ["#11162e", "#171d3d", "#1f2449", "#2a2752"], star: "#dfe9ff", moon: "#f3efd6", moonDark: "#11162e" },
+};
+const D_Z = "#dfe9ff";
+const hash = (i) => { const x = Math.sin(i * 12.9898 + 7.13) * 43758.5453; return x - Math.floor(x); };
+function miniMiner(c, x, fy, frame, left, lamp) {     // 7 × 9 px, feet on fy; faces right unless left
+  const p = (dx, dy, w, h, col) => R(c, left ? x + 6 - dx - w + 1 : x + dx, fy - 9 + dy, w, h, col);
+  p(1, 0, 5, 1, "#f2b632"); p(5, 0, 1, 1, lamp ? "#fff3a0" : "#f2b632"); p(0, 1, 7, 1, "#c98f12");
+  p(1, 2, 5, 2, "#e8b68a"); p(4, 2, 1, 1, "#1e1e1e");
+  p(1, 4, 5, 1, "#c4352a");
+  p(1, 5, 5, 2, "#8a5a36"); p(1, 5, 1, 1, "#9aa0a8"); p(5, 5, 1, 1, "#9aa0a8");
+  p(frame ? 6 : 0, 5, 1, 2, "#e8b68a");
+  if (frame) { p(1, 7, 2, 2, "#4a3020"); p(4, 7, 2, 2, "#4a3020"); } else { p(2, 7, 2, 2, "#4a3020"); p(4, 7, 1, 1, "#4a3020"); p(5, 8, 1, 1, "#4a3020"); }
+  if (lamp) for (let i = 0; i < 3; i++) R(c, (left ? x - 1 - i * 2 : x + 7 + i * 2), fy - 9 + rnd(-1, 2), 1, 1, "rgba(255,225,130,.55)");
+}
+function disc(c, cx, cy, r, col) {     // a filled pixel circle
+  for (let dy = -r; dy <= r; dy++) { const hw = Math.round(Math.sqrt(r * r - dy * dy) - 0.2); R(c, cx - hw, cy + dy, hw * 2 + 1, 1, col); }
+}
+function sleepingMiner(c, x, fy) {    // lying under a blanket, helmet and lantern beside him; x = his head
+  R(c, x - 7, fy - 2, 1, 2, "#3b2414"); R(c, x - 7, fy - 3, 1, 1, "#ffd34d");              // lantern
+  R(c, x - 5, fy - 2, 3, 2, "#f2b632"); R(c, x - 5, fy - 1, 3, 1, "#c98f12");            // helmet on the ground
+  R(c, x - 1, fy - 2, 3, 2, "#e8e2d2");                                                    // pillow
+  R(c, x, fy - 4, 2, 2, "#e8b68a"); R(c, x, fy - 4, 2, 1, "#6b4426");                       // face, hair
+  R(c, x + 2, fy - 3, 7, 3, "#c4352a"); R(c, x + 2, fy - 2, 7, 1, "#a52a20"); R(c, x + 2, fy - 3, 7, 1, "#d9574a");
+  R(c, x + 9, fy - 3, 1, 2, "#4a3020");                                                    // boots
+}
+function scenery() {
+  const top = document.querySelector(".top"), stage = document.querySelector(".stage");
+  if (!top || !stage) return;
+  const mk = (el, cls) => { const cv = document.createElement("canvas"); cv.className = cls; cv.setAttribute("aria-hidden", "true"); el.prepend(cv); return { cv, c: cv.getContext("2d"), w: 0, h: 0 }; };
+  const sky = mk(top, "sky"), amb = mk(stage, "amb");
+  // where the graph is (user, 17/12: no effect may go inside the diagram): every visible dot plus a wide margin,
+  // painted on a mask at the canvas' size and cut out of the map effects; refreshed 4 times a second
+  const mask = document.createElement("canvas"), mc = mask.getContext("2d");
+  let maskAt = -1;
+  function buildMask() {
+    const { w, h } = amb;
+    if (mask.width !== w || mask.height !== h) { mask.width = w; mask.height = h; }
+    mc.clearRect(0, 0, w, h); mc.fillStyle = "#000";
+    const st = stage.getBoundingClientRect(), M = 30;                       // margin around each dot, screen px
+    const sig = document.getElementById("sigma"), ov = window.__cmOverview, fc = window.__cmFocus;
+    if (sig && !sig.hidden && sig.offsetWidth && ov?.renderer) {
+      const { renderer, graph } = ov, sr = sig.getBoundingClientRect(), ox = sr.left - st.left, oy = sr.top - st.top;
+      graph.forEachNode((k) => {
+        const d = renderer.getNodeDisplayData(k);
+        if (!d || d.hidden) return;
+        const p = renderer.framedGraphToViewport(d), r = (renderer.scaleSize(d.size) + M) / PX;
+        mc.beginPath(); mc.arc((ox + p.x) / PX, (oy + p.y) / PX, r, 0, Math.PI * 2); mc.fill();
+      });
+    } else if (fc && fc.container()?.offsetWidth && fc.elements().length) {
+      const cr = fc.container().getBoundingClientRect(), ox = cr.left - st.left, oy = cr.top - st.top;
+      fc.nodes(":visible").forEach((n) => {
+        const b = n.renderedBoundingBox({ includeLabels: true });
+        mc.fillRect((ox + b.x1 - M) / PX, (oy + b.y1 - M) / PX, (b.w + 2 * M) / PX, (b.h + 2 * M) / PX);
+      });
+    }
+    maskAt = t;
+  }
+  const fit = (s) => {
+    const r = s.cv.parentElement.getBoundingClientRect(), w = Math.max(1, Math.ceil(r.width / PX)), h = Math.max(1, Math.ceil(r.height / PX));
+    if (s.w !== w || s.h !== h) { s.w = s.cv.width = w; s.h = s.cv.height = h; return true; }
+    return false;
+  };
+  const block = () => document.documentElement.dataset.style === "block";
+  const night = () => document.documentElement.dataset.theme === "dark";
+  // what moves (positions in canvas px; spread over the width when the canvas is sized)
+  const clouds = Array.from({ length: 7 }, (_, i) => ({ f: hash(i), y: 1 + Math.floor(hash(i + 9) * 6), u: hash(i + 3) < 0.4 ? 2 : 1, v: 1.4 + hash(i + 5) * 1.8, x: null }));
+  const stars = Array.from({ length: 60 }, (_, i) => ({ f: hash(i + 20), y: hash(i + 70), p: hash(i + 120) * 6, big: hash(i + 170) < 0.12 }));
+  const leaves = Array.from({ length: 4 }, (_, i) => ({ x: hash(i + 500), y: hash(i + 520), v: 3 + hash(i + 540) * 3, p: hash(i + 560) * 6, c: ["#6dbb44", "#e8a612", "#d63f2e", "#5fa83a"][i] }));
+  const flies = Array.from({ length: 9 }, (_, i) => ({ x: hash(i + 700), y: hash(i + 720), a: hash(i + 740) * 6, p: hash(i + 760) * 6 }));
+  let shoot = null, nextShoot = 6, fly = null, nextFly = 12, t = 0, gapAt = -1, gap = 0;
+  const zz = [];
+  // the middle of the widest stretch of header with no button over it (sun / moon and the sleeping miner go there)
+  function findGap() {
+    const hr = top.getBoundingClientRect(), xs = [];
+    for (const el of top.children) { if (el === sky.cv) continue; const r = el.getBoundingClientRect(); if (r.width) xs.push([r.left - hr.left, r.right - hr.left]); }
+    xs.sort((a, b) => a[0] - b[0]);
+    let best = [0, 0], from = 0;
+    for (const [l, r] of [...xs, [hr.width, hr.width]]) { if (l - from > best[1] - best[0]) best = [from, l]; from = Math.max(from, r); }
+    gap = (best[0] + best[1]) / 2 / PX; gapAt = t;
+  }
+  const walker = { x: -10, wait: 8, stop: 0, left: false };
+  function drawSky(dt) {
+    const { c, w, h } = sky, gy = h - 3;                // ground = the last 3 rows
+    if (gapAt < 0 || t - gapAt > 1 || !dt) findGap();
+    if (!night()) {
+      const L = SKY.light, n = L.bands.length;
+      L.bands.forEach((col, i) => R(c, 0, Math.round(i * gy / n), w, gy, col));
+      const sx = Math.round(gap), sr = 5;                                                   // the sun, half set
+      for (let dy = -sr; dy <= 0; dy++) { const hw = Math.round(Math.sqrt(sr * sr - dy * dy)); R(c, sx - hw, gy + dy, hw * 2 + 1, 1, L.sun); }
+      for (let dy = -sr + 2; dy <= 0; dy++) { const hw = Math.round(Math.sqrt((sr - 2) * (sr - 2) - dy * dy)); R(c, sx - hw, gy + dy, hw * 2 + 1, 1, L.sunCore); }
+      for (const k of clouds) {
+        if (k.x == null) k.x = k.f * w;
+        k.x += k.v * dt; if (k.x > w + 2) k.x = -9 * k.u;
+        const u = k.u, x = k.x, y = k.y;
+        R(c, x + 2 * u, y, 3 * u, u, L.cloud); R(c, x + u, y + u, 6 * u, u, L.cloud); R(c, x, y + 2 * u, 8 * u, u, L.cloud); R(c, x + u, y + 3 * u, 6 * u, u, L.cloudLow);
+      }
+      for (let x = 0; x < w; x++) {
+        R(c, x, gy, 1, 1, hash(x) < 0.5 ? "#5fa83a" : "#55a034");
+        R(c, x, gy + 1, 1, 2, "#7a5234");
+        if (hash(x + 3) < 0.35) R(c, x, gy + 1, 1, 1, "#4f9130");
+        else if (hash(x + 5) < 0.1) R(c, x, gy + 2, 1, 1, "#5e3d24");
+      }
+    } else {
+      const D = SKY.dark, n = D.bands.length;
+      D.bands.forEach((col, i) => R(c, 0, Math.round(i * gy / n), w, gy, col));
+      const mx = Math.round(gap) + 10, my = 6;                                             // a crescent moon: a disc minus a shifted one
+      disc(c, mx, my, 4, D.moon); disc(c, mx + 2, my - 1, 4, D.bands[0]);
+      for (const s of stars) {
+        const x = Math.floor(s.f * w), y = Math.floor(s.y * (gy - 1));
+        c.globalAlpha = 0.3 + 0.6 * Math.abs(Math.sin(s.p + t * 0.9)); R(c, x, y, 1, 1, D.star);
+        if (s.big && c.globalAlpha > 0.75) { R(c, x - 1, y, 3, 1, D.star); R(c, x, y - 1, 1, 3, D.star); }
+      }
+      c.globalAlpha = 1;
+      if (dt) {
+        nextShoot -= dt;
+        if (!shoot && nextShoot < 0) { shoot = { x: rnd(w * 0.2, w * 0.9), y: rnd(0, 3), t: 0 }; nextShoot = rnd(9, 18); }
+        if (shoot) {
+          shoot.t += dt; const k = shoot.t / 0.8;
+          for (let i = 0; i < 8; i++) { c.globalAlpha = (1 - i / 8) * (1 - k); R(c, shoot.x + shoot.t * 60 - i * 2, shoot.y + shoot.t * 22 - i * 0.7, 1, 1, i ? "#9fd8ff" : "#ffffff"); }
+          c.globalAlpha = 1; if (k >= 1) shoot = null;
+        }
+      }
+      for (let x = 0; x < w; x++) {
+        R(c, x, gy, 1, 1, "#2b2f3a"); R(c, x, gy + 1, 1, 2, "#3a3f4d");
+        const r = hash(x + 1);
+        if (r < 0.04) R(c, x, gy + 1, 1, 1, "#4fd6d0"); else if (r < 0.07) R(c, x, gy + 2, 1, 1, "#f2b632"); else if (r < 0.25) R(c, x, gy + 1, 1, 1, "#454b5a");
+      }
+    }
+    if (night()) {                                     // evening: he sleeps there, a z drifts up now and then
+      const hx = Math.round(gap) - 4;
+      sleepingMiner(c, hx, gy);
+      if (dt) {
+        if (Math.random() < dt * 0.8) zz.push({ x: hx + 1, y: gy - 5, t: 0 });
+        for (const z of zz) {
+          z.t += dt; const zx = z.x + z.t * 3 + Math.sin(z.t * 3) * 1.5, zy = z.y - z.t * 4;
+          c.globalAlpha = Math.max(0, 1 - z.t / 2.2);
+          R(c, zx, zy, 3, 1, D_Z); R(c, zx + 1, zy + 1, 1, 1, D_Z); R(c, zx, zy + 2, 3, 1, D_Z);
+        }
+        c.globalAlpha = 1;
+        while (zz.length && zz[0].t > 2.2) zz.shift();
+      }
+      walker.x = -10; walker.wait = rnd(6, 14); walker.left = false;    // morning: a new stroll soon
+      return;
+    }
+    // the miner strolls along the ground now and then, stops to look around, walks on
+    if (dt) {
+      if (walker.wait > 0) walker.wait -= dt;
+      else if (walker.stop > 0) walker.stop -= dt;
+      else {
+        walker.x += (walker.left ? -1 : 1) * 7 * dt;
+        if (Math.random() < dt * 0.06) walker.stop = rnd(1.2, 2.5);      // about once every 15 s of walking
+        if (walker.x > w + 8 || walker.x < -16) { walker.left = Math.random() < 0.5; walker.x = walker.left ? w + 6 : -10; walker.wait = rnd(25, 50); }
+      }
+    }
+    if (dt && walker.wait <= 0) miniMiner(c, walker.x, gy, walker.stop > 0 ? 1 : Math.floor(t * 5) % 2, walker.left, night());
+  }
+  function drawMap(dt) {
+    const { c, w, h } = amb;
+    c.clearRect(0, 0, w, h);
+    if (!dt) return;                                     // a still frame: the map ground stays plain
+    if (maskAt < 0 || t - maskAt > 0.25) buildMask();
+    drawLife(c, w, h, dt);
+    c.globalCompositeOperation = "destination-out"; c.drawImage(mask, 0, 0); c.globalCompositeOperation = "source-over";
+  }
+  function drawLife(c, w, h, dt) {
+    if (!night()) {
+      for (const l of leaves) {
+        l.y += (l.v / h) * dt; if (l.y > 1.02) { l.y = -0.02; l.x = Math.random(); }
+        const x = l.x * w + Math.sin(t * 1.2 + l.p) * 5, y = l.y * h, f = Math.floor(t * 3 + l.p) % 2;
+        R(c, x, y, f ? 2 : 1, f ? 1 : 2, l.c);
+      }
+      nextFly -= dt;
+      if (!fly && nextFly < 0) { const left = Math.random() < 0.5; fly = { x: left ? w + 4 : -4, y: rnd(0.15, 0.8) * h, ph: rnd(0, 6), left }; }
+      if (fly) {
+        fly.x += (fly.left ? -9 : 9) * dt;
+        const y = fly.y + Math.sin(t * 2.2 + fly.ph) * 6, wing = Math.floor(t * 8) % 2;
+        R(c, fly.x, y, 1, 3, "#3a2a14");
+        R(c, fly.x - 2, y + (wing ? 0 : 1), 2, wing ? 2 : 1, "#ec7a1c"); R(c, fly.x + 1, y + (wing ? 0 : 1), 2, wing ? 2 : 1, "#ec7a1c");
+        if (fly.x > w + 6 || fly.x < -8) { fly = null; nextFly = rnd(20, 40); }
+      }
+    } else {
+      for (const f of flies) {
+        f.a += dt * 0.35;
+        f.x = (f.x + Math.cos(f.a) * 3 * dt / w + 1) % 1; f.y = (f.y + Math.sin(f.a * 1.3) * 2 * dt / h + 1) % 1;
+        const b = Math.max(0, Math.sin(t * 1.4 + f.p)), x = f.x * w, y = f.y * h;
+        if (b <= 0.05) continue;
+        c.globalAlpha = b * 0.3; R(c, x - 1, y - 1, 3, 3, "#d9f27a");
+        c.globalAlpha = b; R(c, x, y, 1, 1, "#f4ffb0");
+      }
+      c.globalAlpha = 1;
+    }
+  }
+  let running = false;
+  const L = {
+    stop() { running = false; },
+    step(dt) {
+      if (!running) { still(); return false; }
+      t += dt;
+      fit(sky); fit(amb);
+      drawSky(dt); drawMap(dt);
+      return true;
+    },
+  };
+  function still() { if (!block()) return; fit(sky); fit(amb); drawSky(0); drawMap(0); }
+  function update() {
+    const move = block() && enabled();
+    if (move && !running) { running = true; locals.add(L); kick(); }
+    else if (!move && running) running = false;   // the loop draws one still frame and drops it
+    if (!move) still();
+  }
+  new MutationObserver(update).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-style"] });
+  document.addEventListener("cm:fx", update);
+  reduce.addEventListener?.("change", update);
+  addEventListener("resize", () => { if (!running) still(); });
+  update();
+}
+
 window.cmFx = {
   enabled,
   setEnabled(on) {
@@ -403,6 +630,7 @@ window.cmFx = {
   advance(sec) { for (let i = 0; i < Math.round(sec / 0.016); i++) tick(0.016, performance.now() + i * 16); },
 };
 document.dispatchEvent(new Event("cm:fx"));
+scenery();
 
 // a map built just before this page loaded (start screen or "Dựng lại"): blocks burst from the bottom
 if (sessionStorage.getItem("cm.fx.built")) {

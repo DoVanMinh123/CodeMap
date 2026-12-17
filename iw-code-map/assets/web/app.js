@@ -191,6 +191,7 @@ document.querySelectorAll("#modeSeg button").forEach((b) => b.addEventListener("
 
 /* ---------- focus graph (Cytoscape) ---------- */
 const cy = cytoscape({ container: $("#cy"), minZoom: 0.15, maxZoom: 2.5, boxSelectionEnabled: false, style: [] });
+window.__cmFocus = cy; // fx.js keeps its map effects off the graph
 
 function graphStyle() {
   const fam = { call: css("--e-call"), event: css("--e-event"), type: css("--e-type"), unity: css("--e-unity"), use: css("--e-use") };
@@ -827,8 +828,9 @@ function pick(i) {
   $("#results").hidden = true;
   $("#q").value = label(n);
   $("#q").blur();
-  // Overview shows classes and assets: stay there for those, open the focus view for members.
-  if (state.mode === "overview" && ov.selectById(n.id)) { selectNode(n); writeHash(true); }
+  // On the overview, stay there: fly to the dot (a member's dot = the class holding it) and show the picked node's
+  // details on the right. Nothing on the overview for it (or in the focus view) → open it in the focus view.
+  if (state.mode === "overview" && ov.jumpTo(n.id, n.c)) { selectNode(n); writeHash(true); }
   else loadCenter(n.id, true);
 }
 $("#q").addEventListener("input", runSearch);
