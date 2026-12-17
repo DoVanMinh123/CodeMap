@@ -62,15 +62,24 @@
 
   /* ---------- markdown-lite ---------- */
   const FILE_RE = /((?:[\w.\-]+\/)*[\w.\-]+\.(?:cs|prefab|unity|asset|controller|anim|shader|json|txt|md))(?::(\d+))?/g;
+  const FILE_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M6 2.5h8l4.5 4.5v14.5H6z"/><path d="M14 2.5V7h4.5"/></svg>`;
+  // file:line → a small chip with the file name (whole path on hover), easy to spot and click
   function linkFiles(html) {
-    return html.replace(FILE_RE, (m, f, line) => f.includes("/") || line
-      ? `<a class="flink" data-f="${f}" data-l="${line || ""}" title="Xem code">${m}</a>` : m);
+    return html.replace(FILE_RE, (m, f, line) => {
+      if (!f.includes("/") && !line) return m;
+      const name = f.split("/").pop();
+      return `<a class="flink chip" data-f="${f}" data-l="${line || ""}" title="Xem code: ${m}">${FILE_SVG}${name}${line ? " : " + line : ""}</a>`;
+    });
   }
+  // risk words the review skill writes (CAO / VỪA / THẤP / CHƯA RÕ / MỚI) → coloured labels
+  const RISK = { "CAO": "hi", "VỪA": "mid", "THẤP": "lo", "CHƯA RÕ": "unk", "MỚI": "new" };
+  const RISK_RE = /(^|[\s(\[:>·—-])(CHƯA RÕ|CAO|VỪA|THẤP|MỚI)(?=[\s,.;:)\]<·—-]|$)/g;
+  const riskBadges = (s) => s.replace(RISK_RE, (m, pre, w) => `${pre}<span class="risk ${RISK[w]}">${w[0] + w.slice(1).toLowerCase()}</span>`);
   function inline(s) {
     // s is already escaped. Markdown links (Codex writes [path:line](C:/…/path:line)) keep only their text;
     // the path in it becomes a file link below.
     s = s.replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, "$1");
-    return linkFiles(s)
+    return linkFiles(riskBadges(s))
       .replace(/`([^`]+)`/g, "<code>$1</code>")
       .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
   }
@@ -87,31 +96,51 @@
           out.push(`<div class="chat-mermaid${svg ? " drawn" : ""}" data-src="${esc(body)}">${svg || `<pre class="chat-pre">${esc(body)}</pre>`}</div>`);
           return;
         }
-        out.push(`<pre class="chat-pre">${esc(body)}</pre>`);
+        out.push(`<div class="chat-code"><div class="chat-code-h">${esc(lang || "code")}<button type="button" data-copycode>Chép</button></div><pre class="chat-pre">${esc(body)}</pre></div>`);
         return;
       }
-      let list = null;
+      let list = null, table = null;
       const flush = () => { if (list) { out.push(`<${list.tag}>${list.items.map((x) => `<li>${x}</li>`).join("")}</${list.tag}>`); list = null; } };
+      const flushTable = () => {
+        if (!table) return;
+        const cells = (l) => l.replace(/^\s*\|/, "").replace(/\|\s*$/, "").split("|").map((c) => inline(esc(c.trim())));
+        const rows = table.filter((l) => !/^\s*\|?[\s:|-]+\|?\s*$/.test(l)); // drop the |---|---| line
+        const sep = table.length > 1 && /^\s*\|?[\s:|-]+\|?\s*$/.test(table[1]);
+        const head = sep ? cells(rows.shift()) : null;
+        out.push(`<div class="chat-tbl-wrap"><table class="chat-tbl">${head ? `<tr>${head.map((c) => `<th>${c}</th>`).join("")}</tr>` : ""}`
+          + rows.map((r) => `<tr>${cells(r).map((c) => `<td>${c}</td>`).join("")}</tr>`).join("") + `</table></div>`);
+        table = null;
+      };
       for (const raw of part.split("\n")) {
         const line = raw.trimEnd();
         let m;
+        if (/^\s*\|/.test(line)) { flush(); (table ||= []).push(line); continue; }
+        flushTable();
         if ((m = line.match(/^\s*[-*•]\s+(.*)$/))) { if (!list || list.tag !== "ul") { flush(); list = { tag: "ul", items: [] }; } list.items.push(inline(esc(m[1]))); continue; }
         if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) { if (!list || list.tag !== "ol") { flush(); list = { tag: "ol", items: [] }; } list.items.push(inline(esc(m[1]))); continue; }
         flush();
         if (!line.trim()) continue;
         if ((m = line.match(/^#{1,6}\s+(.*)$/))) { out.push(`<div class="chat-h">${inline(esc(m[1]))}</div>`); continue; }
-        if (/^\s*\|/.test(line)) { out.push(`<div class="chat-tr">${inline(esc(line))}</div>`); continue; }
+        // "Tóm tắt: …" / "Kết luận: …" (or the first paragraph of a long answer, below) → the summary box
+        if ((m = line.match(/^\s*(?:\*\*)?(?:Tóm tắt|Kết luận|TL;DR)(?:\*\*)?\s*[:：]\s*(?:\*\*)?\s*(.+)$/i))) { out.push(`<div class="chat-sum">${inline(esc(m[1].replace(/\*\*$/, "")))}</div>`); continue; }
         out.push(`<p>${inline(esc(line))}</p>`);
       }
       flush();
+      flushTable();
     });
+    // a long answer without its own summary: its opening paragraph is the summary
+    if (out.length >= 4 && !out.some((h) => h.startsWith(`<div class="chat-sum">`)) && out[0].startsWith("<p>"))
+      out[0] = `<div class="chat-sum">${out[0].slice(3, -4)}</div>`;
     return out.join("");
   }
 
   /* ---------- Mermaid diagrams (vendor/mermaid.tiny.js, loaded on first use) ---------- */
   const mmCache = new Map();    // theme + source -> svg
   let mmLoad = null, mmSeq = 0;
-  function theme() { return document.documentElement.dataset.theme === "light" ? "light" : "dark"; }
+  function theme() {
+    const t = document.documentElement.dataset.theme === "light" ? "light" : "dark";
+    return document.documentElement.dataset.style === "vintage" ? "vintage-" + t : t;
+  }
   function loadMermaid() {
     if (!mmLoad) mmLoad = new Promise((ok, bad) => {
       const s = document.createElement("script");
@@ -127,8 +156,12 @@
     if (!els.length) return;
     try { await loadMermaid(); } catch { return; }
     const th = theme();
-    window.mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: th === "light" ? "default" : "dark",
-      fontFamily: "Segoe UI, system-ui, sans-serif" });
+    const vint = th.startsWith("vintage"), darkTh = th.endsWith("dark");
+    window.mermaid.initialize({ startOnLoad: false, securityLevel: "strict", fontFamily: "Segoe UI, system-ui, sans-serif",
+      theme: vint ? "base" : th === "light" ? "default" : "dark",
+      themeVariables: !vint ? undefined : darkTh
+        ? { background: "#2a2119", primaryColor: "#33281e", primaryTextColor: "#efe4cc", primaryBorderColor: "#c3ae8a", lineColor: "#79a9c9", secondaryColor: "#2a2119", tertiaryColor: "#221a14", textColor: "#efe4cc" }
+        : { background: "#fbf5e6", primaryColor: "#f3e8cf", primaryTextColor: "#2e241a", primaryBorderColor: "#3b2f22", lineColor: "#2f5d7c", secondaryColor: "#efe4cc", tertiaryColor: "#fbf5e6", textColor: "#2e241a" } });
     for (const el of els) {
       if (!el.isConnected) continue;
       const src = el.dataset.src, key = th + "\n" + src;
@@ -148,7 +181,7 @@
       }
     }
   }
-  $("#themeBtn").addEventListener("click", () => setTimeout(() => { if (!busy) { render(false); drawMermaid(); } }, 0));
+  document.addEventListener("cm:theme", () => { if (!busy) { render(false); drawMermaid(); } });
 
   /* ---------- rendering ---------- */
   const TOOL_VI = { Read: "Đọc", Grep: "Tìm chữ", Glob: "Tìm file", Skill: "Dùng kỹ năng", Shell: "Chạy lệnh", mcp__codemap__map_search: "Tra bản đồ",
@@ -160,15 +193,20 @@
     const v = t.input.replace(/^[A-Z]:\\.*?\\(?=Assets\\)/i, "").replace(/\\/g, "/");
     return `<div class="chat-tool"><span>${esc(nm)}</span> ${esc(v.length > 90 ? "…" + v.slice(-88) : v)}</div>`;
   }
-  function msgHtml(m) {
+  const AI_MARK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><circle cx="6" cy="7" r="2"/><circle cx="18" cy="7" r="2"/><circle cx="12" cy="17" r="2"/><path d="M7.5 8.5l3.5 6.5M16.5 8.5L13 15"/></svg>`;
+  function msgHtml(m, i) {
     if (m.role === "user") return `<div class="chat-msg user">${esc(m.text).replace(/\n/g, "<br>")}${m.ctx ? `<div class="chat-about">về ${esc(m.ctx)}</div>` : ""}</div>`;
-    const tools = (m.tools || []).length
-      ? `<details class="chat-tools"${m.done ? "" : " open"}><summary>${m.tools.length} bước tra cứu</summary>${m.tools.map(toolLine).join("")}</details>` : "";
-    const body = m.text ? md(m.text) : (m.done ? "" : `<div class="muted chat-wait">Đang nghĩ…</div>`);
+    const n = (m.tools || []).length;
+    const head = `<div class="chat-ai-head"><span class="chat-ai-mark">${AI_MARK}</span><b>CodeMap AI</b>`
+      + `<span class="muted">${n ? `· đã tra ${n} chỗ` : m.done ? "" : "· đang đọc code"}</span>`
+      + (m.done && m.text ? `<button type="button" class="chat-copy" data-copy="${i}" title="Chép câu trả lời">Chép</button>` : "") + `</div>`;
+    const tools = n ? `<details class="chat-tools"${m.done ? "" : " open"}><summary>Xem ${n} bước AI tra cứu</summary>${m.tools.map(toolLine).join("")}</details>` : "";
+    const body = m.text ? md(m.text)
+      : (m.done ? "" : `<div class="chat-typing"><i></i><i></i><i></i><span>${n ? "Đang tra bản đồ" : "Đang nghĩ"}…</span></div>`);
     const err = m.error ? `<div class="chat-err">${esc(m.error)}</div>` : "";
     const meta = m.meta ? `<div class="chat-meta">${esc(m.meta)}</div>` : "";
     const note = m.note ? `<div class="chat-meta">${esc(m.note)}</div>` : "";
-    return `<div class="chat-msg ai">${note}${tools}${body}${err}${meta}</div>`;
+    return `<div class="chat-msg ai">${head}${tools}<div class="chat-ai-body">${note}${body}</div>${err}${meta}</div>`;
   }
   function emptyNew() {
     const id = ctxNode(), nm = id ? esc(ctxName(id)) : "";
@@ -199,18 +237,27 @@
       }));
       return;
     }
-    log.innerHTML = conv.msgs.map(msgHtml).join("");
+    log.innerHTML = conv.msgs.map((m, i) => msgHtml(m, i)).join("");
     if (scroll) log.scrollTop = log.scrollHeight;
   }
   function renderLast() {
     if (!conv.msgs.length) return render(false); // a new conversation started while the old answer was running
     const last = log.lastElementChild;
-    const html = msgHtml(conv.msgs[conv.msgs.length - 1]);
+    const html = msgHtml(conv.msgs[conv.msgs.length - 1], conv.msgs.length - 1);
     const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
     if (last && last.classList.contains("ai")) last.outerHTML = html; else render(false);
     if (nearBottom) log.scrollTop = log.scrollHeight;
   }
+  async function copyText(btn, t) {
+    try { await navigator.clipboard.writeText(t); btn.textContent = "Đã chép"; }
+    catch { btn.textContent = "Không chép được"; }
+    setTimeout(() => { btn.textContent = "Chép"; }, 1400);
+  }
   log.addEventListener("click", (e) => {
+    const cp = e.target.closest("[data-copy]");
+    if (cp) { copyText(cp, conv.msgs[+cp.dataset.copy]?.text || ""); return; }
+    const cc = e.target.closest("[data-copycode]");
+    if (cc) { copyText(cc, cc.closest(".chat-code").querySelector("pre").textContent); return; }
     const a = e.target.closest(".flink");
     if (a) { e.preventDefault(); openFile(a.dataset.f, +a.dataset.l || 0); }
   });
@@ -250,6 +297,7 @@
     text.value = "";
     fit();
     render();
+    [log.lastElementChild, log.lastElementChild?.previousElementSibling].forEach((el) => el?.classList.add("enter"));
     busy = new AbortController();
     setBusy(true);
     const t0 = Date.now();

@@ -27,6 +27,11 @@
       <button class="btn primary" id="updOpen">Xem</button><button class="icon-btn upd-x" id="updLater" title="Để sau">✕</button>`;
     $("#updOpen").addEventListener("click", () => dialog());
     $("#updLater").addEventListener("click", () => { c.hidden = true; });
+    // vintage: a little chest opens above the card, once per new version
+    if (sessionStorage.getItem("cm.upd.fx") !== info.latest) {
+      sessionStorage.setItem("cm.upd.fx", info.latest);
+      setTimeout(() => { const r = c.getBoundingClientRect(); window.cmFx?.play("chest", r.left + 40, r.top - 6, { z: 46 }); }, 900);
+    }
   }
   function dialog(busy) {
     const m = $("#updModal");

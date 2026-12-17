@@ -42,6 +42,8 @@ Python, .NET, thư viện vẽ đồ thị… đã nằm sẵn trong app.
 
 Cách xem từng chế độ (Toàn cảnh, Quanh một nút, Ảnh hưởng, Đường chạy) giống hệt trang web của skill: xem nút **?** trong app.
 
+**Giao diện:** mặc định là Vintage (giấy cũ). Nút ☾ / ☀ trên cùng đổi sang bản tối / sáng. Khung trái có 3 bước bắt đầu và chú thích màu (rê chuột vào một màu thì các chấm loại đó sáng lên). Muốn tắt hiệu ứng hoặc dùng lại giao diện cũ: nút **?** → **Giao diện**.
+
 ---
 
 ## Cập nhật

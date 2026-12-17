@@ -45,6 +45,7 @@ const HOT_FLAGS = new Set(["unity-component", "unity-so", "unity-message", "seri
 
 const $ = (s) => document.querySelector(s);
 const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const isVintage = () => document.documentElement.dataset.style === "vintage";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 const state = {
@@ -150,6 +151,7 @@ async function setMode(mode, push = true) {
   state.mode = mode;
   document.querySelectorAll("#modeSeg button").forEach((b) => b.classList.toggle("on", b.dataset.v === mode));
   $("#sideOverview").hidden = mode !== "overview";
+  guideMode();
   $("#sideFocus").hidden = mode !== "focus";
   $("#sigma").hidden = mode !== "overview";
   $("#cy").hidden = mode !== "focus";
@@ -164,6 +166,7 @@ async function setMode(mode, push = true) {
     } else ov.show();
   } else {
     cy.resize();
+    if (state.graph && state.renderedLook !== document.documentElement.dataset.style) render(state.graph);
     focusStatus();
     if (!state.center) {
       $("#notice").hidden = false;
@@ -193,6 +196,7 @@ function graphStyle() {
   const fam = { call: css("--e-call"), event: css("--e-event"), type: css("--e-type"), unity: css("--e-unity"), use: css("--e-use") };
   const col = { type: css("--type"), method: css("--method"), data: css("--data"), asset: css("--asset") };
   const ink = css("--ink"), card = css("--card"), bg = css("--bg");
+  if (isVintage()) return vintageGraphStyle(fam, col, ink, card);
   return [
     { selector: "node", style: {
       shape: "round-rectangle", label: "data(label)", "font-size": 12, "font-family": "Segoe UI, system-ui, sans-serif",
@@ -231,6 +235,45 @@ function graphStyle() {
     { selector: "edge.neat.dim", style: { opacity: 0.07 } },
   ];
 }
+// Vintage: every node is a round stamp (ink ring, colour of its kind), its name beside it on the outer side
+// (left column: to the left, right column: to the right; the centre: a paper tag under it). Lines are soft curves
+// that leave / reach the side of each circle ("curvy" edges, neatEdges) and stop at its ring.
+function vintageGraphStyle(fam, col, ink, card) {
+  const dark = document.documentElement.dataset.theme === "dark";
+  const ring = dark ? css("--ink") : css("--edge"), head = css("--head") || "Cambria, serif";
+  return [
+    { selector: "node", style: {
+      shape: "ellipse", width: 22, height: 22, "background-color": (e) => col[e.data("cat")],
+      "border-width": 2.5, "border-color": ring,
+      label: "data(label)", "font-size": 12, "font-family": "Segoe UI, system-ui, sans-serif", color: ink,
+      "text-valign": "center", "text-halign": (e) => (e.data("side") < 0 ? "left" : "right"),
+      "text-margin-x": (e) => (e.data("side") < 0 ? -8 : 8), "text-max-width": 240, "text-wrap": "ellipsis",
+      "text-background-color": card, "text-background-opacity": 0.85, "text-background-padding": 2, "text-background-shape": "roundrectangle",
+    }},
+    { selector: "node[cat='type']", style: { "font-weight": 600 } },
+    { selector: "node[level=2]", style: { width: 17, height: 17, "font-size": 11, opacity: 0.9 } },
+    { selector: "node.center", style: {
+      width: 40, height: 40, "border-width": 3.5, "text-valign": "bottom", "text-halign": "center", "text-margin-x": 0, "text-margin-y": 8,
+      "font-family": head, "font-size": 14, "font-weight": 700, "text-background-opacity": 1, "text-background-padding": 4,
+      "text-background-shape": "rectangle", "text-border-width": 2, "text-border-color": ring, "text-border-opacity": 1,
+    }},
+    { selector: "node.selected", style: { "border-color": css("--accent"), "border-width": 3.5,
+      "underlay-color": (e) => col[e.data("cat")], "underlay-opacity": 0.28, "underlay-padding": 6, "underlay-shape": "ellipse" } },
+    { selector: "node.dim", style: { opacity: 0.18 } },
+    { selector: "edge", style: {
+      width: 2, "curve-style": "bezier", "target-arrow-shape": "triangle", "arrow-scale": 1,
+      "line-color": (e) => fam[e.data("fam")], "target-arrow-color": (e) => fam[e.data("fam")], opacity: 0.85,
+      "source-distance-from-node": 2, "target-distance-from-node": 2,
+    }},
+    { selector: "edge[fam='use']", style: { "line-style": "dashed" } },
+    { selector: "edge[k='unsubscribes']", style: { "line-style": "dashed" } },
+    { selector: "edge[k='string-call'], edge[k='res-load']", style: { "line-style": "dotted" } },
+    { selector: "edge.curvy", style: { "curve-style": "unbundled-bezier", "control-point-distances": (e) => e.data("cpd"), "control-point-weights": [0.45, 0.55] } },
+    { selector: "edge.hl", style: { width: 3.2, opacity: 1 } },
+    { selector: "edge.dim", style: { opacity: 0.07 } },
+    { selector: "edge.neat", style: { "arrow-scale": 1.15 } },
+  ];
+}
 const textWidth = (s, bold) => Math.min(270, Math.max(60, s.length * (bold ? 7.4 : 6.8) + 26));
 
 function sidesLayout(g) {
@@ -258,7 +301,7 @@ function sidesLayout(g) {
       ns.forEach((n, i) => {
         const c = Math.floor(i / PER_COL);
         const inCol = Math.min(PER_COL, ns.length - c * PER_COL);
-        const half = neat ? textWidth(label(n), TYPE_KINDS.has(n.k)) / 2 : 0;
+        const half = neat && !isVintage() ? textWidth(label(n), TYPE_KINDS.has(n.k)) / 2 : 0; // vintage: circles, names outside
         // Every other column sits half a row lower, so horizontal lines from an outer column pass between
         // the boxes of the inner column instead of straight through them.
         pos[n.id] = { x: side * (x0 + c * COL + half), y: (i - c * PER_COL - (inCol - 1) / 2) * ROW + (c % 2) * ROW / 2,
@@ -294,7 +337,15 @@ function neatEdges(g, layout) {
       const touchesCentre = p.s === centre || p.d === centre;
       const sameSide = Math.sign(a.x) === Math.sign(b.x);
       const sameColumn = a.col !== undefined && a.col === b.col; // e.g. two tests that use each other: keep a curve
-      if (!sameColumn && (touchesCentre || sameSide)) {
+      if (!sameColumn && (touchesCentre || sameSide) && isVintage()) {
+        // S-curve: control points level with each end, half way across (horizontal at both circles)
+        const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1;
+        if (Math.abs(dy) > 2 && Math.abs(dx) > 20) {
+          const d = 0.45 * dx * dy / L;
+          data.cpd = [d, -d];
+          classes += " curvy";
+        }
+      } else if (!sameColumn && (touchesCentre || sameSide)) {
         const lr = a.x < b.x;
         data.se = lr ? "50% 0" : "-50% 0";
         data.te = lr ? "-50% 0" : "50% 0";
@@ -307,12 +358,13 @@ function neatEdges(g, layout) {
 
 function render(g) {
   state.graph = g;
+  state.renderedLook = document.documentElement.dataset.style;
   cy.elements().remove();
   cy.style(graphStyle());
   const els = [];
   for (const n of g.nodes) {
     const lb = label(n);
-    els.push({ group: "nodes", data: { id: n.id, label: lb, cat: cat(n.k), level: n.level, w: textWidth(lb, TYPE_KINDS.has(n.k) || n.level === 0), raw: n },
+    els.push({ group: "nodes", data: { id: n.id, label: lb, cat: cat(n.k), level: n.level, side: n.side || 0, w: textWidth(lb, TYPE_KINDS.has(n.k) || n.level === 0), raw: n },
                classes: n.level === 0 ? "center" : "" });
   }
   const layout = state.layout === "free"
@@ -350,7 +402,11 @@ function focusStatus() {
     + `<span>mức ${lv} · độ sâu ${state.depth}</span><span class="muted">trái: ai dùng nó · phải: nó dùng gì</span>`);
 }
 
-cy.on("tap", "node", (ev) => selectNode(ev.target.data("raw")));
+cy.on("tap", "node", (ev) => {
+  selectNode(ev.target.data("raw"));
+  const r = $("#cy").getBoundingClientRect(), p = ev.target.renderedPosition();
+  window.cmFx?.play("burst", r.left + p.x, r.top + p.y + 10);
+});
 cy.on("dbltap", "node", (ev) => { const id = ev.target.id(); if (id !== state.center && id !== state.graph?.center) loadCenter(id, true); });
 cy.on("tap", (ev) => { if (ev.target === cy && state.graph) selectNode(state.graph.nodes.find((n) => n.level === 0)); });
 cy.on("mouseover", "node", (ev) => {
@@ -920,15 +976,72 @@ document.querySelectorAll("details.fold").forEach((d) => {
   if (v !== null) d.open = v === "1";
   d.addEventListener("toggle", () => localStorage.setItem(k, d.open ? "1" : "0"));
 });
-$("#themeBtn").addEventListener("click", () => {
-  const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
-  document.documentElement.dataset.theme = next;
-  localStorage.setItem("cm.theme", next);
+function restyle(lookChanged) {  // colours changed (light / dark, or the look): redraw what reads them
   applyThemeIcon();
   cy.style(graphStyle());
+  if (lookChanged && state.mode === "focus" && state.graph) render(state.graph); // vintage places circles and curves differently
   ov?.setTheme();
   if (state.selected && !$("#panel").hidden) selectNode({ id: state.selected }); // dot colours come from CSS at render
+  document.dispatchEvent(new Event("cm:theme"));
+}
+$("#themeBtn").addEventListener("click", () => {
+  const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+  const apply = () => {
+    document.documentElement.dataset.theme = next;
+    localStorage.setItem("cm.theme", next);
+    restyle();
+  };
+  if (window.cmFx) window.cmFx.swapTheme(apply, $("#themeBtn"), next === "dark"); else apply();
 });
+// help dialog: look (vintage / classic) and effects on / off
+function syncLook() {
+  document.querySelectorAll("#styleSeg button").forEach((b) => b.classList.toggle("on", b.dataset.v === document.documentElement.dataset.style));
+  $("#fxOn").checked = localStorage.getItem("cm.fx") !== "off";
+  $("#fxLbl").style.opacity = isVintage() ? "" : ".5";
+}
+document.querySelectorAll("#styleSeg button").forEach((b) => b.addEventListener("click", () => {
+  if (b.dataset.v === document.documentElement.dataset.style) return;
+  document.documentElement.dataset.style = b.dataset.v;
+  localStorage.setItem("cm.style", b.dataset.v);
+  syncLook();
+  restyle(true);
+}));
+$("#fxOn").addEventListener("change", (e) => window.cmFx ? window.cmFx.setEnabled(e.target.checked) : localStorage.setItem("cm.fx", e.target.checked ? "on" : "off"));
+syncLook();
+
+/* ---------- vintage left panel: guide steps + colour legend (hover = that kind lights up on the map) ---------- */
+(function setupGuide() {
+  const g = $("#vGuide");
+  if (localStorage.getItem("cm.guide") === "closed") g.classList.add("closed");
+  $("#vGuideFold").addEventListener("click", (e) => {
+    e.stopPropagation();
+    g.classList.toggle("closed");
+    localStorage.setItem("cm.guide", g.classList.contains("closed") ? "closed" : "open");
+  });
+  g.querySelectorAll("[data-step]").forEach((b) => b.addEventListener("click", () => {
+    if (b.dataset.step === "search") { $("#q").focus(); window.cmFx?.playAt("burst", $("#q")); }
+    else if (b.dataset.step === "chat") setTab("chat");
+    else setStatus(state.mode === "overview" ? "Bấm một chấm trên bản đồ. Bấm đúp để xem quanh nó." : "Bấm một chấm để xem chi tiết, bấm đúp để đổi tâm.");
+  }));
+  const light = (c) => {
+    if (state.mode === "overview") ov?.highlightCat(c);
+    else if (c) { cy.elements().addClass("dim"); cy.nodes(`[cat='${c}']`).removeClass("dim"); }
+    else cy.elements().removeClass("dim");
+  };
+  g.querySelectorAll("[data-cat]").forEach((b) => {
+    b.addEventListener("mouseenter", () => light(b.dataset.cat));
+    b.addEventListener("focus", () => light(b.dataset.cat));
+    b.addEventListener("mouseleave", () => light(null));
+    b.addEventListener("blur", () => light(null));
+  });
+})();
+function guideMode() {             // the whole-project view has only classes and Unity assets
+  document.querySelectorAll("#vLegend [data-cat]").forEach((b) => {
+    const none = state.mode === "overview" && (b.dataset.cat === "method" || b.dataset.cat === "data");
+    b.classList.toggle("none", none);
+    b.title = none ? "Có ở chế độ Quanh một nút (bấm đúp một chấm)" : "Rê chuột vào: các chấm loại này sáng lên";
+  });
+}
 document.querySelectorAll(".modal").forEach((m) => m.addEventListener("click", (e) => {
   if (e.target === m || e.target.closest("[data-close]")) m.hidden = true;
 }));
@@ -948,6 +1061,7 @@ async function pollStatus() {
   let st;
   try { st = await api("status"); } catch { fresh.timer = setTimeout(pollStatus, 60000); return; }
   if (st.state === "idle" && st.generated && st.generated !== state.meta.generated && !window.cmChatBusy) { // not mid-answer
+    if (fresh.st && (fresh.st.state === "building" || fresh.st.state === "waiting")) sessionStorage.setItem("cm.fx.built", "1");
     // a new map is served (rebuilt here, in another tab, or by `codemap.py build`); meta and status come from the
     // same map after the reload, so this cannot loop
     location.reload();

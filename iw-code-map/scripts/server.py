@@ -64,6 +64,10 @@ import map_db  # noqa: E402
 import map_text  # noqa: E402
 import runtime  # noqa: E402
 
+# Windows reads these from the registry, where .js can be text/plain (module scripts then refuse to run)
+for _t, _e in (("text/javascript", ".js"), ("text/javascript", ".mjs"), ("text/css", ".css"), ("image/svg+xml", ".svg")):
+    mimetypes.add_type(_t, _e)
+
 WEB_DIR = (runtime.ASSETS / "web").resolve()
 TYPE_KINDS, ASSET_KINDS, DATA_KINDS = map_db.TYPE_KINDS, map_db.ASSET_KINDS, map_db.DATA_KINDS
 LIMIT_L1 = 30        # neighbours per (direction, kind) around the centre

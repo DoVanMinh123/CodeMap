@@ -39,15 +39,29 @@
   }
 
   /* ---------- screens ---------- */
+  // vintage effects on this screen: fireflies (dark) / falling leaves (light) along the bottom, a turning rune
+  // circle while a map builds (fx.js; nothing when effects are off)
+  let ambient = null, rune = null;
+  async function startAmbient() {
+    stopAmbient();
+    const h = await window.cmFx?.play(document.documentElement.dataset.theme === "dark" ? "fireflies" : "leaves", 0, 0,
+      { parent: el, cover: true, scale: 3, opacity: document.documentElement.dataset.theme === "dark" ? 0.85 : 0.35, z: 0 });
+    if (el.hidden) h?.remove(); else ambient = h;
+  }
+  function stopAmbient() { ambient?.remove(); ambient = null; }
   function show(view) {
     el.hidden = false;
     document.body.classList.add("starting");
     render(view);
+    startAmbient();
   }
   function hide() {
     el.hidden = true;
     document.body.classList.remove("starting");
+    stopAmbient(); rune?.remove(); rune = null;
   }
+  document.addEventListener("cm:theme", () => { if (!el.hidden) startAmbient(); });
+  document.addEventListener("cm:fx", () => { if (!el.hidden && !ambient) startAmbient(); });
   function render(view) {
     const canClose = info.hasMap;
     const head = `<div class="st-head">
@@ -122,6 +136,7 @@
         <div class="st-path">${esc(info.project)}</div>
         ${warn.map((w) => `<div class="st-warn">${esc(w)}</div>`).join("")}
         ${busy ? `
+          <div class="st-rune vintage-only" id="stRune"></div>
           <ol class="st-steps">${steps}</ol>
           <div class="st-bar"><i style="width:${step <= 1 ? 5 + Math.min(st.seconds, 80) * 0.6 : step === 2 ? 72 : 93}%"></i></div>
           <div class="st-line">${esc(st.line || "")}</div>
@@ -137,6 +152,16 @@
       </div>`;
     $("#stBuild")?.addEventListener("click", build);
     $("#stOther")?.addEventListener("click", async () => { await refresh(); render("list"); });
+    const slot = $("#stRune");
+    if (!slot) { rune?.remove(); rune = null; }
+    else if (rune && rune.canvas) slot.appendChild(rune.canvas);     // kept turning across progress redraws
+    else if (!rune) {
+      rune = { canvas: null };
+      window.cmFx?.play("rune", slot.clientWidth / 2, 130, { parent: slot, scale: 1.5 }).then((h) => {
+        if (!h || !$("#stRune")) { h?.remove(); rune = null; return; }
+        rune = h;
+      });
+    }
   }
 
   /* ---------- actions ---------- */
@@ -184,7 +209,7 @@
       let st;
       try { st = await call("status"); } catch { if (gen === pollGen) poll = setTimeout(tick, 2000); return; }
       if (gen !== pollGen) return;
-      if (st.state === "idle" && st.generated) { location.hash = ""; location.reload(); return; }
+      if (st.state === "idle" && st.generated) { sessionStorage.setItem("cm.fx.built", "1"); location.hash = ""; location.reload(); return; }
       if (st.state === "none") return;
       if (!el.hidden && $("#stBody")) renderBuild(st.state === "idle" ? null : st);
       if (st.state === "building" || st.state === "waiting") poll = setTimeout(tick, 1000);

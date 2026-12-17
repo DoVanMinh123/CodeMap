@@ -80,4 +80,4 @@ Phiên bản lấy từ tag nên không có chuyện quên nâng số trong code
 - pywebview mặc định `private_mode=True` (mất localStorage mỗi lần mở) và `text_select=False` (không bôi chọn code được): app đặt ngược lại. Cài đặt trang lưu theo địa chỉ, nên app luôn thử cổng 8780 trước.
 - App chưa ký số: Windows SmartScreen cảnh báo lần đầu. Có chứng chỉ ký code thì ký `CodeMap.exe`, `codemap-cli.exe`, `CodeMapIndexer.exe` và bộ cài (`signtool`).
 - Gỡ app không xóa bản đồ (`%USERPROFILE%\.iw-code-map` hoặc thư mục đã chọn) và `%USERPROFILE%\.iw-code-map-app.json` (danh sách project gần đây).
-- License đi kèm: Python (PSF), pywebview / bottle / proxy_tools (BSD), pythonnet (MIT), .NET runtime + Roslyn (MIT), thư viện web trong `assets/web/vendor` (MIT). Không chép code GitNexus.
+- License đi kèm: Python (PSF), pywebview / bottle / proxy_tools (BSD), pythonnet (MIT), .NET runtime + Roslyn (MIT), thư viện web trong `assets/web/vendor` (MIT; gồm một phần pixelfx, không có font Patch Pixel). Không chép code GitNexus.

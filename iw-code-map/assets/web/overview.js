@@ -9,6 +9,22 @@ function createOverview(deps) {
     { size: { value: 0.3 }, color: { attribute: "color" } },
     { size: { fill: true }, color: { attribute: "fillColor" } },
   ] });
+  // Vintage look: a round stamp = ink ring, a thin paper ring, the colour of its kind / folder inside.
+  const NodeStamp = createNodeBorderProgram({ borders: [
+    { size: { value: 0.17 }, color: { attribute: "color" } },
+    { size: { value: 0.09 }, color: { attribute: "inner" } },
+    { size: { fill: true }, color: { attribute: "fillColor" } },
+  ] });
+  // Folder colours, vintage: the 20 biggest folders get their own colour, ordered so that folders placed next to each
+  // other (consecutive groups sit side by side on the seed spiral) differ in hue AND lightness; smaller folders and
+  // "Còn lại" get two paper greys, so the main clusters stand out (17/12: 12 muted colours repeated, all looked alike).
+  const VINTAGE_LIGHT = ["#b8442c", "#2a6f9e", "#d6a21e", "#3f7d4e", "#8a4fa3", "#e07b39", "#1f8a86", "#c4577a", "#6e7f1c", "#4a5aa8",
+    "#d99a7e", "#6ea9d2", "#e8c45a", "#7fb68c", "#ad8ccc", "#8a5a2b", "#55b8b2", "#e08aa3", "#a9ba48", "#5b4636"];
+  const VINTAGE_DARK = ["#e5735a", "#6fb0e0", "#f0c24a", "#7cc28d", "#c08ade", "#f29a5c", "#4fc4bd", "#e88aa8", "#b3c34a", "#8f9cf0",
+    "#f5c9b3", "#a9d4f0", "#f7e09a", "#b5e0bf", "#d9c2ec", "#c98e5a", "#93ddd8", "#f2b8c9", "#d6e08a", "#a88f78"];
+  const VINTAGE_REST = { light: ["#bfb193", "#ab9f86"], dark: ["#6b5a48", "#5c4f42"] };
+  const shade = (hex, k) => "#" + [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * k).toString(16).padStart(2, "0")).join("");
+  const isVintage = () => document.documentElement.dataset.style === "vintage";
   // New edge look: thin curved lines with a small, slim arrow head (old look = Sigma's straight "arrow").
   // Shader tweak: line width is in screen pixels (Sigma normally thickens lines as you zoom in, which made
   // them look heavy), and the invisible hover area is at least 7 px wide so thin lines are easy to point at.
@@ -57,6 +73,7 @@ function createOverview(deps) {
   }
   function readTheme() {
     const dark = document.documentElement.dataset.theme !== "light";
+    if (isVintage()) return readVintage(dark);
     theme = {
       dark,
       dim: dark ? "#1a2236" : "#dde1ea",
@@ -74,6 +91,27 @@ function createOverview(deps) {
       delegate: css("--muted"), prefab: css("--asset"), scene: dark ? "#ff8f5a" : "#c2410c",
       asset: dark ? "#b6f36a" : "#4d7c0f", controller: css("--accent"), anim: css("--accent"),
     };
+  }
+  function readVintage(dark) {
+    theme = {
+      dark, vintage: true,
+      ring: dark ? "#efe4cc" : "#3b2f22", inner: dark ? "#2a2119" : "#fbf5e6",
+      dim: dark ? "#3a2e23" : "#d6c49f", dimFill: dark ? "#241c15" : "#ece0c3",
+      dimSee: dark ? "rgba(58,46,35,0.7)" : "rgba(180,160,120,0.55)",
+      edge: dark ? "rgba(195,174,138,0.13)" : "rgba(59,47,34,0.13)",
+      edgeIn: css("--accent"), edgeOut: css("--accent2"),
+      labelBg: dark ? "rgba(42,33,25,0.95)" : "rgba(251,245,230,0.96)",
+      labelInk: dark ? "#efe4cc" : "#2e241a", labelLine: dark ? "#66523d" : "#3b2f22",
+      font: "Cambria, 'Palatino Linotype', serif",
+    };
+    const pal = dark ? VINTAGE_DARK : VINTAGE_LIGHT, rest = VINTAGE_REST[dark ? "dark" : "light"];
+    const n = data ? data.groups.length : 30;
+    groupColors = Array.from({ length: n }, (_, i) => rest[i % 2]);
+    let j = 0;
+    (data ? data.groups : []).forEach((g, i) => { if (g.key !== "Khác" && j < pal.length) groupColors[i] = pal[j++]; });
+    const ty = css("--type"), as = css("--asset");
+    kindColors = { class: ty, interface: ty, struct: ty, enum: css("--data"), delegate: css("--muted"),
+      prefab: as, scene: as, asset: as, controller: as, anim: as };
   }
   const colorOf = (a) => (opt.colorBy === "kind" ? kindColors[a.k] : groupColors[a.grp]) || "#888";
   function mix(hex, t) { // hex colour blended toward the background (t = share of the colour)
@@ -111,6 +149,7 @@ function createOverview(deps) {
   }
   function drawLabel(ctx, d, s, strong) {
     if (!d.label) return;
+    if (theme.vintage) return drawLabelVintage(ctx, d, s, strong);
     const size = s.labelSize;
     ctx.font = `${strong ? 700 : 600} ${size}px ${s.labelFont}`;
     const w = ctx.measureText(d.label).width, h = size + 7, x = d.x + d.size + 6, y = d.y - h / 2;
@@ -119,7 +158,27 @@ function createOverview(deps) {
     ctx.lineWidth = strong ? 1.5 : 1; ctx.strokeStyle = d.color; ctx.globalAlpha = strong ? 1 : 0.75; ctx.stroke(); ctx.globalAlpha = 1;
     ctx.fillStyle = theme.labelInk; ctx.fillText(d.label, x, d.y + size / 3);
   }
+  // vintage: a paper tag with an ink border, serif name
+  function drawLabelVintage(ctx, d, s, strong) {
+    const size = s.labelSize + (strong ? 1 : 0);
+    ctx.font = `${strong ? 700 : 600} ${size}px ${theme.font}`;
+    const w = ctx.measureText(d.label).width, h = size + 8, x = d.x + d.size + 7, y = d.y - h / 2;
+    ctx.fillStyle = theme.labelBg;
+    ctx.fillRect(x - 5, y, w + 10, h);
+    ctx.lineWidth = strong ? 2 : 1.2; ctx.strokeStyle = theme.labelLine; ctx.globalAlpha = strong ? 1 : 0.8;
+    ctx.strokeRect(x - 5, y, w + 10, h); ctx.globalAlpha = 1;
+    ctx.fillStyle = theme.labelInk; ctx.fillText(d.label, x, d.y + size / 3);
+  }
   function drawHover(ctx, d, s) {
+    if (theme.vintage) {   // a dashed ink ring around the stamp, no glow
+      ctx.save();
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath(); ctx.arc(d.x, d.y, d.size + 4, 0, Math.PI * 2);
+      ctx.lineWidth = 2; ctx.strokeStyle = theme.ring; ctx.stroke();
+      ctx.restore();
+      drawLabel(ctx, d, s, true);
+      return;
+    }
     ctx.save();
     ctx.shadowColor = d.color; ctx.shadowBlur = 16;
     ctx.beginPath(); ctx.arc(d.x, d.y, d.size + 3, 0, Math.PI * 2);
@@ -130,6 +189,7 @@ function createOverview(deps) {
 
   function nodeReducer(key, a) {
     if (isHidden(a)) return { ...a, hidden: true };
+    if (theme.vintage) return stampReducer(key, a);
     const c = colorOf(a);
     const res = { ...a, color: c, fillColor: mix(c, theme.dark ? 0.28 : 0.35) };
     const focus = hovered || selected;
@@ -142,6 +202,27 @@ function createOverview(deps) {
         // New edge look: faded dots become see-through so the lit lines are not hidden behind them.
         if (opt.edgeStyle === "curve") { res.color = theme.dimSee; res.fillColor = "rgba(0,0,0,0)"; }
       }
+    }
+    return res;
+  }
+  // cat lit from the left panel's colour legend (null = none)
+  let litCat = null;
+  const catOf = (k) => (ASSETS.has(k) ? "asset" : "type");
+  function stampReducer(key, a) {
+    const c = colorOf(a);
+    // big dots: ink ring + paper ring (a stamp); small ones: only a darker ring of their own colour (less brown noise)
+    const big = a.size >= 6;
+    const res = { ...a, type: "stamp", color: big ? theme.ring : shade(c, theme.dark ? 0.55 : 0.62), inner: big ? theme.inner : c, fillColor: c };
+    const focus = hovered || selected;
+    const off = (litCat && catOf(a.k) !== litCat) || (focus && key !== focus && !lit.has(key));
+    if (focus && (key === focus || lit.has(key))) {
+      res.zIndex = 2; res.forceLabel = key === focus || named.has(key);
+      if (key === focus) { res.highlighted = true; res.size = a.size * 1.3 + 2; }
+    }
+    if (litCat && !off) res.zIndex = 2;
+    if (off) {
+      res.color = theme.dim; res.inner = theme.dimFill; res.fillColor = theme.dimFill; res.label = ""; res.zIndex = 0;
+      if (opt.edgeStyle === "curve") { res.color = theme.dimSee; res.inner = "rgba(0,0,0,0)"; res.fillColor = "rgba(0,0,0,0)"; }
     }
     return res;
   }
@@ -209,7 +290,7 @@ function createOverview(deps) {
     }
     renderer = new Sigma(graph, container, {
       renderLabels: true,
-      labelFont: "Segoe UI, system-ui, sans-serif",
+      labelFont: isVintage() ? "Cambria, 'Palatino Linotype', serif" : "Segoe UI, system-ui, sans-serif",
       labelSize: 11.5,
       labelWeight: "600",
       // fewer, non-overlapping labels (bigger grid cells)
@@ -221,7 +302,7 @@ function createOverview(deps) {
       maxCameraRatio: 3,
       defaultEdgeType: "arrow",
       defaultNodeType: "ring",
-      nodeProgramClasses: { ring: NodeRing },
+      nodeProgramClasses: { ring: NodeRing, stamp: NodeStamp },
       edgeProgramClasses: { curve: EdgeCurve }, // "arrow" (old look) stays built in
       enableEdgeEvents: true, // hover a line to see who uses whom and how often
       nodeReducer, edgeReducer,
@@ -235,7 +316,11 @@ function createOverview(deps) {
     renderer.on("leaveNode", () => { hovered = null; lit = selected ? neighbours(selected) : new Set(); renderer.refresh({ skipIndexation: true }); hideTip(); });
     renderer.on("enterEdge", ({ edge, event }) => { hoveredEdge = edge; renderer.refresh({ skipIndexation: true }); showEdgeTip(edge, event); container.style.cursor = "pointer"; });
     renderer.on("leaveEdge", () => { hoveredEdge = null; renderer.refresh({ skipIndexation: true }); hideTip(); container.style.cursor = ""; });
-    renderer.on("clickNode", ({ node }) => select(node, true));
+    renderer.on("clickNode", ({ node, event }) => {
+      select(node, true);
+      const r = container.getBoundingClientRect();
+      if (event) window.cmFx?.play("burst", r.left + event.x, r.top + event.y + 10);
+    });
     renderer.on("doubleClickNode", (e) => { e.preventSigmaDefault(); onOpen(graph.getNodeAttribute(e.node, "id")); });
     renderer.on("clickStage", () => { if (selected) { selected = null; lit = new Set(); renderer.refresh({ skipIndexation: true }); deps.onDeselect(); updateStatus(); } });
     renderer.getCamera().on("updated", hideTip);
@@ -405,8 +490,16 @@ function createOverview(deps) {
     clearSelection() { if (renderer && selected) { selected = null; lit = new Set(); renderer.refresh({ skipIndexation: true }); updateStatus(); } },
     setTheme() {
       if (!renderer) return;
-      readTheme(); buildSidebar(); updateStatus();
+      readTheme(); buildSidebar();
+      if (container.offsetWidth) updateStatus();   // hidden (focus view shown): its own status line stays
+      renderer.setSetting("labelFont", theme.vintage ? theme.font : "Segoe UI, system-ui, sans-serif");
       if (container.offsetWidth) renderer.refresh(); // hidden: show() refreshes later
+    },
+    // left panel legend: light up one kind ("type" = classes, "asset" = Unity assets), null = back to normal
+    highlightCat(c) {
+      if (!renderer || litCat === (c || null)) return;
+      litCat = c === "type" || c === "asset" ? c : null;
+      renderer.refresh({ skipIndexation: true });
     },
     zoom(dir) { const c = renderer?.getCamera(); if (c) dir > 0 ? c.animatedZoom({ duration: 250 }) : c.animatedUnzoom({ duration: 250 }); },
     fit() { renderer?.getCamera().animatedReset({ duration: 300 }); },
