@@ -192,7 +192,7 @@ Vài điều về tab Hỏi AI:
 
 Code đổi sau khi dựng bản đồ thì đầu trang hiện nút cam **Dựng lại**; bấm là xong, trong lúc chờ vẫn xem được bản cũ.
 
-**Giao diện:** mặc định là **Vintage** (giấy cũ, chấm tròn kiểu con dấu, dây cong). Nút ☾ / ☀ trên cùng đổi sang bản tối / sáng. Khung trái có **Bắt đầu từ đây** (3 bước cho người mới) và **Màu trên bản đồ**: rê chuột vào một màu thì các chấm loại đó sáng lên. Có vài hiệu ứng nhỏ (lóe sáng khi bấm chấm, pháo giấy khi dựng xong); tắt ở nút **?** → **Giao diện**. Ở đó cũng chọn lại được giao diện **Cổ điển** trước đây.
+**Giao diện:** mặc định là **Khối pixel** (nút nổi kiểu khối, bản đồ chấm tròn, dây cong). Nút ☾ / ☀ trên cùng đổi ngày / đêm: một bác thợ mỏ pixel gạt cần, làn sóng ô vuông đổi giao diện. Khung trái có **Bắt đầu từ đây** (3 bước cho người mới) và **Màu trên bản đồ**: rê chuột vào một màu thì các chấm loại đó sáng lên. Hiệu ứng nhỏ khác: vòng sáng khi bấm chấm, khối xếp khi đang dựng, khối vỡ khi dựng xong; tắt ở nút **?** → **Giao diện**. Ở đó cũng chọn lại được giao diện **Cổ điển** trước đây.
 
 ---
 

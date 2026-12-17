@@ -1,143 +1,417 @@
-/* Pixel effects of the vintage look (pixelfx, MIT: vendor/pixelfx) + the light / dark switch animation.
+/* Effects of the block look, all drawn here (no library): crisp pixels on one canvas over the window.
    A module: the classic scripts call window.cmFx?.… (nothing happens until it has loaded, or when effects are off).
-   Effects play only in the vintage look, when "Hiệu ứng" is on (localStorage cm.fx) and Windows does not ask for
-   less motion. Each effect draws into its own small canvas, scaled up with crisp pixels, that ignores the mouse. */
-import { createFrame, clearFrame, createFx, composite } from "./vendor/pixelfx/src/core/index.js";
+   Effects play only in the block look, when "Hiệu ứng" is on (localStorage cm.fx) and Windows does not ask for less
+   motion. The light / dark switch is a little scene: an original pixel miner (our own design) pulls a lever, a pulse
+   runs up a wire to the switch button, a wave of blocks covers the page, the look changes underneath, the blocks
+   draw back; then the miner poofs, the wire reels in and the lever block cracks and breaks.
 
-const BASE = "./vendor/pixelfx/src/fx/";
-// warm vintage ramps (dark → bright): ink, rust, brick, mustard, gold, cream
-const GOLD = ["#3b2f22", "#6b4a1f", "#b5523b", "#d9a441", "#f2c94c", "#fff3c4", "#ffffff"];
-const PAPER = ["#b5523b", "#d9a441", "#4f7a5a", "#2f5d7c", "#7a5c8e", "#d99a8b", "#efe4cc"];
-const LIB = {
-  burst:     { path: "pickups/collect-burst", opts: { palette: GOLD }, scale: 1.6 },
-  confetti:  { path: "ui/confetti", opts: { palette: PAPER }, scale: 2.4 },
-  chest:     { path: "pickups/chest-open", scale: 1.4 },
-  rune:      { path: "arcane/rune-circle", opts: { palette: GOLD }, scale: 1.5 },
-  fireflies: { path: "weather/fireflies", layer: "front" },
-  leaves:    { path: "weather/falling-leaves", layer: "front" },
-  stars:     { path: "weather/shooting-stars", layer: "front" },
-  sun:       { path: "holy/sunburst", opts: { palette: GOLD }, scale: 2.2 },
-};
-const mods = new Map();
-const load = (name) => {
-  if (!mods.has(name)) mods.set(name, import(BASE + LIB[name].path + ".js"));
-  return mods.get(name);
-};
+   cmFx.pop(x, y, r, colour)          a ring + pixel bits from the rim of a clicked dot (viewport px, its radius)
+   cmFx.loader(el) → {step(n), stop}  blocks that stack and break in el while a map builds (n = build step 1..3)
+   cmFx.ambient(el) → {remove}        drifting block clouds (day) / twinkling stars (night) over el
+   cmFx.sparkle(el)                   a short burst of sparkles around an element
+   cmFx.swapTheme(apply, btn, toDark)
+   cmFx.enabled(), cmFx.setEnabled(on) */
 
+const PX = 3;                                  // one canvas pixel = 3 screen pixels
 const reduce = matchMedia("(prefers-reduced-motion: reduce)");
 function enabled() {
-  return document.documentElement.dataset.style === "vintage" && localStorage.getItem("cm.fx") !== "off" && !reduce.matches;
+  return document.documentElement.dataset.style === "block" && localStorage.getItem("cm.fx") !== "off" && !reduce.matches;
 }
+const clamp = (k) => (k < 0 ? 0 : k > 1 ? 1 : k);
+const ease = (k) => 1 - Math.pow(1 - clamp(k), 3);
+const inout = (k) => { k = clamp(k); return k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2; };
+const back = (k) => { k = clamp(k); const c = 2.2; return 1 + (c + 1) * Math.pow(k - 1, 3) + c * Math.pow(k - 1, 2); };
+const rnd = (a, b) => a + Math.random() * (b - a);
 
-/* ---------- running effects: one animation loop for all ---------- */
-const live = new Set();
-let last = 0, raf = 0;
-function frameLoop(now) {
-  const dt = Math.min(0.05, last ? (now - last) / 1000 : 0.016);
-  last = now;
-  for (const e of live) {
-    e.fx.update(dt);
-    clearFrame(e.frame);
-    e.fx.draw(e.frame, e.layer);
-    composite(e.frame, e.img.data, null);
-    e.ctx.putImageData(e.img, 0, 0);
-    if (e.fx.done() || !e.canvas.isConnected) { e.canvas.remove(); live.delete(e); }
+// any CSS colour → "#rrggbb" (the canvas normalises it), and lighter / darker versions
+const probe = document.createElement("canvas").getContext("2d");
+function hex(c) { probe.fillStyle = "#000"; probe.fillStyle = c; return /^#[0-9a-f]{6}$/i.test(probe.fillStyle) ? probe.fillStyle : "#888888"; }
+const mixc = (c, to, k) => "#" + [1, 3, 5].map((i) => { const v = parseInt(c.slice(i, i + 2), 16), w = parseInt(to.slice(i, i + 2), 16); return Math.round(v + (w - v) * k).toString(16).padStart(2, "0"); }).join("");
+
+/* ---------- the overlay layer and one animation loop ---------- */
+let layer = null, g = null, W = 0, H = 0;
+function ensureLayer() {
+  if (!layer) {
+    layer = document.createElement("canvas");
+    layer.className = "fx-layer";
+    document.body.appendChild(layer);
+    g = layer.getContext("2d");
+    addEventListener("resize", sizeLayer);
   }
-  raf = live.size ? requestAnimationFrame(frameLoop) : 0;
-  if (!raf) last = 0;
+  sizeLayer();
+}
+function sizeLayer() {
+  if (!layer) return;
+  W = Math.ceil(innerWidth / PX); H = Math.ceil(innerHeight / PX);
+  if (layer.width !== W || layer.height !== H) { layer.width = W; layer.height = H; }
+  layer.style.width = W * PX + "px"; layer.style.height = H * PX + "px";
+}
+const R = (c, x, y, w, h, col) => { c.fillStyle = col; c.fillRect(Math.round(x), Math.round(y), w, h); };
+function line(c, x0, y0, x1, y1, col, w = 1) {
+  const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0)));
+  for (let i = 0; i <= n; i++) R(c, x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, w, w, col);
+}
+function ring(c, x, y, r, col, w = 1) {     // a pixel circle outline
+  const n = Math.max(12, Math.ceil(r * 7));
+  for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2; R(c, x + Math.cos(a) * r - w / 2, y + Math.sin(a) * r - w / 2, w, w, col); }
 }
 
-/**
- * Play an effect with its origin at (x, y). Viewport pixels, or the parent's pixels when opts.parent is given.
- * opts: { scale, parent, cover (fill the parent's width, sit on its bottom), opacity, z, ...effect options }.
- * Returns a handle { stop() } (loops fade out), or null when effects are off.
- */
-async function play(name, x, y, opts = {}) {
-  if (!enabled() || !LIB[name]) return null;
-  const def = LIB[name];
-  let mod;
-  try { mod = await load(name); } catch { return null; }
-  if (!enabled()) return null;
-  const { scale: sc, parent, cover, opacity, z, ...rest } = opts;
-  const meta = mod.meta || {};
-  const [w, h] = meta.size || [64, 64], [ox, oy] = meta.origin || [w / 2, h / 2];
-  const scale = sc || def.scale || 2;
-  // cover: side by side copies (other seeds) along the parent's bottom edge, small pixels, as wide as the parent
-  const box = parent ? parent.getBoundingClientRect() : null;
-  const spots = [];
-  if (cover && box) {
-    const n = Math.max(1, Math.ceil(box.width / (w * scale)));
-    for (let i = 0; i < n; i++) spots.push([(i + 0.5) * w * scale, box.height, i]);
-  } else spots.push([x, y, 0]);
-  const made = spots.map(([px, py, i]) => {
-    const canvas = document.createElement("canvas");
-    canvas.width = w; canvas.height = h;
-    canvas.className = "fx-canvas";
-    Object.assign(canvas.style, {
-      position: parent ? "absolute" : "fixed", left: `${Math.round(px - ox * scale)}px`, top: `${Math.round(py - oy * scale)}px`,
-      width: `${w * scale}px`, height: `${h * scale}px`, opacity: opacity ?? "", zIndex: z ?? "",
-    });
-    (parent || document.body).appendChild(canvas);
-    const o = { x: 0, y: 0, ...(def.opts || {}), ...rest };
-    if (i) o.seed = (o.seed ?? mod.meta?.options?.seed ?? 1) + i * 7;
-    const e = { canvas, ctx: canvas.getContext("2d"), img: new ImageData(w, h), frame: createFrame(w, h, -ox, -oy),
-      fx: createFx(mod, o), layer: def.layer };
-    live.add(e);
-    return e;
+const actors = new Set();      // { step(dt) → alive, draw(ctx) } drawn on the overlay
+const locals = new Set();      // effects with their own canvas (loader, ambient): { step(dt) → alive }
+let parts = [], raf = 0, last = 0;
+function particles(list, x, y, cols, n, o = {}) {
+  for (let i = 0; i < n; i++) {
+    const a = o.dir != null ? o.dir + (Math.random() - 0.5) * (o.spread ?? 1) : Math.random() * Math.PI * 2, sp = (o.sp ?? 30) * rnd(0.5, 1.5);
+    list.push({ x: x + (o.r ? Math.cos(a) * o.r : 0), y: y + (o.r ? Math.sin(a) * o.r : 0), vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - (o.up ?? 0),
+      g: o.g ?? 120, t: 0, life: (o.life ?? 0.55) * rnd(0.7, 1.3), c: cols[i % cols.length], s: o.s ?? 1, grow: o.grow ?? 0, floor: o.floor });
+  }
+}
+function stepParts(list, c, dt) {
+  for (const p of list) {
+    p.t += dt; p.vy += p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt;
+    if (p.floor != null && p.y > p.floor && p.vy > 0) { p.y = p.floor; p.vy *= -0.35; p.vx *= 0.6; }
+    const k = p.t / p.life, s = Math.max(1, Math.round(p.s + p.grow * k));
+    c.globalAlpha = Math.max(0, 1 - k * k); R(c, p.x - s / 2, p.y - s / 2, s, s, p.c);
+  }
+  c.globalAlpha = 1;
+  return list.filter((p) => p.t < p.life);
+}
+function kick() { if (!raf) { last = 0; raf = requestAnimationFrame(loop); } }
+function tick(dt, now) {
+  if (layer && (actors.size || parts.length)) {
+    g.clearRect(0, 0, W, H);
+    for (const a of actors) { if (!a.step(dt, now)) actors.delete(a); else a.draw(g, now); }
+    parts = stepParts(parts, g, dt);
+    if (!actors.size && !parts.length) g.clearRect(0, 0, W, H);
+  }
+  for (const l of locals) if (!l.step(dt, now)) locals.delete(l);
+}
+function loop(now) {
+  const dt = Math.min(0.05, last ? (now - last) / 1000 : 0.016) * (window.cmFx?.speed || 1); // speed: slow motion when checking by eye
+  last = now;
+  tick(dt, now);
+  raf = actors.size || parts.length || locals.size ? requestAnimationFrame(loop) : 0;
+}
+
+/* ---------- click on a dot: a ring and bits from its rim, in its colour ---------- */
+function pop(x, y, r, colour) {
+  if (!enabled()) return;
+  ensureLayer();
+  const c = hex(colour), cx = x / PX, cy = y / PX, rr = Math.max(1.5, r / PX);
+  const light = mixc(c, "#ffffff", 0.55), dark = mixc(c, "#000000", 0.35);
+  let t = 0;
+  actors.add({
+    step(dt) { t += dt; return t < 0.42; },
+    draw(ctx) {
+      const k = t / 0.42;
+      ctx.globalAlpha = 1 - k;
+      ring(ctx, cx, cy, rr + 1 + ease(k) * 7, c, k < 0.45 ? 2 : 1);
+      if (k < 0.6) ring(ctx, cx, cy, rr + 1 + ease(k) * 3.5, light, 1);
+      ctx.globalAlpha = 1;
+      if (t < 0.05) ring(ctx, cx, cy, rr + 0.5, "#ffffff", 1);     // one bright frame on the rim
+    },
   });
-  if (!raf) raf = requestAnimationFrame(frameLoop);
-  return {
-    canvas: made[0].canvas,
-    stop() { made.forEach((e) => e.fx.stop()); },
-    remove() { made.forEach((e) => { e.canvas.remove(); live.delete(e); }); },
-  };
+  particles(parts, cx, cy, [c, light, "#ffffff", dark], 14, { r: rr + 1, sp: 38, up: 14, g: 140, life: 0.6, s: 1 });
+  particles(parts, cx, cy, [c, light], 5, { r: rr + 1, sp: 22, up: 8, g: 90, life: 0.7, s: 2 });
+  kick();
 }
 
-/** At an element's centre (viewport coordinates). */
-function playAt(name, el, opts) {
-  if (!el) return Promise.resolve(null);
+/* ---------- a short burst of sparkles around an element ---------- */
+function sparkle(el, cols = ["#f2b632", "#ffffff", "#fff3a0"]) {
+  if (!enabled() || !el) return;
+  ensureLayer();
   const r = el.getBoundingClientRect();
-  return play(name, r.left + r.width / 2, r.top + r.height / 2, opts);
+  for (let i = 0; i < 3; i++) particles(parts, (r.left + rnd(0.15, 0.85) * r.width) / PX, r.top / PX, cols, 6, { sp: 26, up: 22, g: 70, life: 0.7 });
+  kick();
 }
 
-/**
- * Switch light / dark: apply() changes the page; the new look opens as a circle growing from the button, then
- * shooting stars (to dark) or a sun burst (to light) at the button. Without effects: apply() at once.
- */
+/* ---------- while a map builds: blocks stack into a cube, flash, break; colour = build step ---------- */
+function loader(el) {
+  if (!enabled() || !el) return null;
+  const cv = document.createElement("canvas"), w = 80, h = 40;
+  cv.width = w; cv.height = h;
+  el.appendChild(cv);
+  const c = cv.getContext("2d");
+  const COLS = ["#5fa83a", "#3b6fd8", "#f2b632"], DARK = document.documentElement.dataset.theme === "dark";
+  let t = 0, step = 1, bits = [], gone = false, broke = -1;
+  const PER = 0.14, FALL = 0.22, BUILD = 9 * PER + FALL, HOLD = 0.35, CYCLE = BUILD + HOLD + 0.45;
+  const L = {
+    stop() { gone = true; },
+    step(dt) {
+      if (gone || !cv.isConnected) { cv.remove(); return false; }
+      t += dt;
+      c.clearRect(0, 0, w, h);
+      const cyc = t % CYCLE, n = Math.floor(t / CYCLE), col = COLS[Math.min(2, step - 1)];
+      const ox = w / 2 - 13, oy = h - 30, S = 9;
+      R(c, ox - 8, oy + 27, 42, 2, DARK ? "#343947" : "#cfc6b0");           // the ground
+      if (cyc < BUILD + HOLD) {
+        for (let i = 0; i < 9; i++) {
+          // fill order: bottom row first, left to right
+          const gx = i % 3, gy = 2 - Math.floor(i / 3), tt = cyc - i * PER;
+          if (tt < 0) continue;
+          const k = ease(tt / FALL), y = oy + gy * S - (1 - k) * 26;
+          const flash = cyc > BUILD && cyc < BUILD + 0.08;
+          R(c, ox + gx * S, y, S, S, "#1e1e1e");
+          R(c, ox + gx * S + 1, y + 1, S - 2, S - 2, flash ? "#ffffff" : col);
+          R(c, ox + gx * S + 1, y + 1, 3, 1, "rgba(255,255,255,.6)");
+          R(c, ox + gx * S + 1, y + S - 2, S - 2, 1, "rgba(0,0,0,.25)");
+          if (tt >= FALL && tt - dt < FALL) particles(bits, ox + gx * S + 4, y + S, ["#bdbdbd", "#8a8a8a"], 2, { sp: 10, up: 4, g: 40, life: 0.3 });
+        }
+      } else if (broke !== n) {
+        broke = n;
+        for (let i = 0; i < 9; i++) {
+          const gx = i % 3, gy = Math.floor(i / 3);
+          particles(bits, ox + gx * S + 4, oy + gy * S + 4, [col, "#1e1e1e", "#ffffff"], 4, { sp: 30, up: 18, g: 110, life: 0.55, s: 2, floor: oy + 27 });
+        }
+      }
+      bits = stepParts(bits, c, dt);
+      return true;
+    },
+  };
+  locals.add(L);
+  kick();
+  return { canvas: cv, step(n) { step = Math.max(1, Math.min(3, n || 1)); }, stop() { gone = true; } };
+}
+
+/* ---------- start screen: drifting block clouds (day) / twinkling stars and a shooting star (night) ---------- */
+function ambient(el) {
+  if (!enabled() || !el) return null;
+  const cv = document.createElement("canvas");
+  cv.style.cssText = "position:absolute;left:0;top:0;pointer-events:none;image-rendering:pixelated;z-index:0";
+  el.appendChild(cv);
+  const c = cv.getContext("2d"), night = document.documentElement.dataset.theme === "dark";
+  let w = 0, h = 0, gone = false, shoot = null, nextShoot = 2.5;
+  const fit = () => { const r = el.getBoundingClientRect(); w = Math.ceil(r.width / PX); h = Math.ceil(r.height / PX); cv.width = w; cv.height = h; cv.style.width = w * PX + "px"; cv.style.height = h * PX + "px"; };
+  fit();
+  const clouds = Array.from({ length: 6 }, (_, i) => ({ x: rnd(0, w), y: rnd(4, h * 0.45), v: rnd(1.2, 3.2), parts: Array.from({ length: 3 + (i % 3) }, () => [rnd(0, 22), rnd(0, 4), rnd(10, 18), rnd(4, 7)]) }));
+  const stars = Array.from({ length: Math.round(w * h / 260) }, () => ({ x: rnd(0, w) | 0, y: rnd(0, h) | 0, p: rnd(0, 6), big: Math.random() < 0.12 }));
+  const A = {
+    stop() { gone = true; },
+    step(dt, now) {
+      if (gone || !cv.isConnected) { cv.remove(); return false; }
+      if (cv.width !== Math.ceil(el.getBoundingClientRect().width / PX)) fit();
+      c.clearRect(0, 0, w, h);
+      if (!night) {
+        for (const cl of clouds) {
+          cl.x += cl.v * dt; if (cl.x > w + 30) { cl.x = -40; cl.y = rnd(4, h * 0.45); }
+          c.globalAlpha = 0.75;
+          for (const [dx, dy, cw, ch] of cl.parts) { R(c, cl.x + dx, cl.y + dy, cw, ch, "#ffffff"); R(c, cl.x + dx, cl.y + dy + ch - 1, cw, 1, "#e1ddd2"); }
+          c.globalAlpha = 1;
+        }
+      } else {
+        for (const s of stars) {
+          const a = 0.25 + 0.55 * Math.abs(Math.sin(s.p + now / 900));
+          c.globalAlpha = a; R(c, s.x, s.y, 1, 1, "#cfe4ff");
+          if (s.big && a > 0.6) { R(c, s.x - 1, s.y, 3, 1, "#cfe4ff"); R(c, s.x, s.y - 1, 1, 3, "#cfe4ff"); }
+        }
+        c.globalAlpha = 1;
+        nextShoot -= dt;
+        if (!shoot && nextShoot < 0) { shoot = { x: rnd(w * 0.3, w), y: rnd(0, h * 0.3), t: 0 }; nextShoot = rnd(5, 9); }
+        if (shoot) {
+          shoot.t += dt; const k = shoot.t / 0.9;
+          for (let i = 0; i < 9; i++) { c.globalAlpha = (1 - i / 9) * (1 - k); R(c, shoot.x - shoot.t * 90 + i * 2, shoot.y + shoot.t * 45 - i, 1, 1, i ? "#9fd8ff" : "#ffffff"); }
+          c.globalAlpha = 1; if (k >= 1) shoot = null;
+        }
+      }
+      return true;
+    },
+  };
+  locals.add(A);
+  kick();
+  return { remove() { gone = true; } };
+}
+
+/* ---------- light / dark: the miner and the lever ---------- */
+const LOOK = {
+  light: { ink: "#1e1e1e", cell: "#e6dfc9", gem: "#f2b632", glow: "255,214,90", smoke: ["#ffffff", "#e2e2e2", "#bdbdbd"] },
+  dark: { ink: "#0c0d11", cell: "#262a35", gem: "#4fd6d0", glow: "90,230,220", smoke: ["#8a93a8", "#5f677a", "#ffd34d"] },
+};
+const STONE = Array.from({ length: 40 }, () => [Math.random() * 14 | 0, Math.random() * 9 | 0, Math.random() < 0.5]);
+const CRACK = [[[6, 2], [7, 3], [7, 4], [6, 5]], [[3, 2], [4, 3], [4, 4], [9, 5], [10, 6], [3, 5]], [[2, 4], [11, 2], [12, 3], [5, 6], [8, 1], [11, 6]]];
+
+// the lever: a cobblestone block with an iron plate and a status lamp, a wooden stick with grain, a gem knob.
+// a = angle from vertical (+ = away from the miner). Returns the knob and pivot positions.
+function drawLever(c, px, gy, a, rise, lamp, gem, glow, glowRgb, crack, now) {
+  const off = (1 - rise) * 16, by = gy - 9 + off, L = 13, pvx = px, pvy = by + 1;
+  const kx = pvx + Math.sin(a) * L, ky = pvy - Math.cos(a) * L;
+  c.save(); c.beginPath(); c.rect(px - 16, 0, 32, gy); c.clip();
+  const n = Math.ceil(L) + 1;
+  for (let i = 0; i <= n; i++) { const x = pvx + Math.sin(a) * i, y = pvy - Math.cos(a) * i; R(c, x - 1, y, 3, 1, "#3b2414"); R(c, x, y, 1, 1, i % 4 < 2 ? "#b07a44" : "#9a663a"); }
+  for (let i = 0; i <= n; i += 3) R(c, pvx + Math.sin(a) * i - 1, pvy - Math.cos(a) * i, 1, 1, "#d1a26a");
+  if (glow > 0) for (let i = 0; i < Math.round(10 * glow); i++) { const q = Math.random() * 6.28, d = 3 + Math.random() * (6 + Math.sin(now / 110) * 1.2); R(c, kx + Math.cos(q) * d, ky + Math.sin(q) * d, 1, 1, `rgba(${glowRgb},${0.7 * glow})`); }
+  R(c, kx - 3, ky - 3, 6, 6, "#1e1e1e"); R(c, kx - 2, ky - 2, 4, 4, gem); R(c, kx - 2, ky - 2, 2, 1, "rgba(255,255,255,.85)"); R(c, kx + 1, ky + 1, 1, 1, "rgba(0,0,0,.35)");
+  R(c, px - 7, by, 14, 9, "#1e1e1e"); R(c, px - 6, by + 1, 12, 7, "#8f8f8f");
+  for (const [sx, sy, lt] of STONE) if (sx > 0 && sx < 13 && sy > 0 && sy < 8) R(c, px - 7 + sx, by + sy, 1, 1, lt ? "#a9a9a9" : "#727272");
+  R(c, px - 6, by + 1, 12, 1, "#b8b8b8"); R(c, px - 6, by + 7, 12, 1, "#5e5e5e");
+  R(c, px - 3, by + 3, 6, 3, "#5b6470"); R(c, px - 3, by + 3, 6, 1, "#8a95a3"); R(c, px - 2, by + 4, 1, 1, "#2b2f36"); R(c, px + 1, by + 4, 1, 1, "#2b2f36");
+  R(c, px - 6, by + 3, 2, 2, lamp ? gem : "#5a2a2a"); if (lamp) R(c, px - 6, by + 3, 1, 1, "#ffffff");
+  for (let s = 0; s < crack; s++) for (const [cx, cy] of CRACK[s]) R(c, px - 7 + cx, by + cy, 1, 1, "#1e1e1e");
+  c.restore();
+  return { kx, ky, pvx, pvy };
+}
+// the miner (original design): yellow helmet with a lamp, red scarf, brown overalls over a grey shirt; feet at fy
+function drawMiner(c, x, fy, o, now) {
+  const y = fy - 19 + (o.crouch || 0), lean = o.lean || 0;
+  const p = (dx, dy, w, h, col) => R(c, x + dx + (dy < 14 ? lean : 0), y + dy, w, h, col);
+  p(1, 0, 8, 3, "#1e1e1e"); p(2, 0, 6, 2, "#f2b632"); p(1, 2, 8, 1, "#c98f12"); p(4, -1, 2, 2, o.lamp ? "#fff3a0" : "#9a8a50");
+  p(2, 3, 6, 5, "#1e1e1e"); p(3, 3, 4, 4, "#e8b68a"); p(3, 4, 1, 1, "#1e1e1e"); p(6, 4, 1, 1, "#1e1e1e"); p(4, 6, 2, 1, "#b5785a");
+  p(1, 8, 8, 2, "#c4352a"); p(2, 10, 6, 5, "#1e1e1e"); p(3, 10, 4, 4, "#8a5a36"); p(3, 10, 1, 2, "#9aa0a8"); p(6, 10, 1, 2, "#9aa0a8");
+  const lg = o.air ? -1 : 0;
+  R(c, x + 2, fy - 4 + lg, 2, 4, "#1e1e1e"); R(c, x + 6, fy - 4, 2, 4, "#1e1e1e"); R(c, x + 2, fy - 1 + lg, 2, 1, "#4a3020"); R(c, x + 6, fy - 1, 2, 1, "#4a3020");
+  R(c, x + lean, y + 10, 2, 3, "#e8b68a");
+  if (o.hand) { line(c, x + 8 + lean, y + 10, o.hand.x, o.hand.y, "#e8b68a", 2); R(c, o.hand.x - 1, o.hand.y - 1, 3, 3, "#e8b68a"); }
+  else if (o.wave) { const up = Math.floor(now / 110) % 2; R(c, x + 8 + lean, y + (up ? 6 : 8), 2, 3, "#e8b68a"); }
+  else R(c, x + 8 + lean, y + 10, 2, 3, "#e8b68a");
+  if (o.lamp) {
+    const r = 11 + Math.sin(now / 120) * 1.5;
+    for (let i = 0; i < 14; i++) { const a = Math.random() * 6.28, d = Math.random() * r; R(c, x + 5 + Math.cos(a) * d, y + Math.sin(a) * d * 0.8, 1, 1, "rgba(255,225,130,.6)"); }
+    if (!o.hand) { R(c, x - 3 + lean, y + 11, 3, 4, "#1e1e1e"); R(c, x - 2 + lean, y + 12, 1, 2, "#ffd34d"); }
+  }
+}
+
+let swapping = false;
+/** Light / dark: apply() runs while the blocks cover the page. Without effects: apply() at once. */
 function swapTheme(apply, btn, toDark) {
-  if (!enabled() || !document.startViewTransition || !btn) { apply(); return; }
-  const r = btn.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-  const R = Math.hypot(Math.max(cx, innerWidth - cx), Math.max(cy, innerHeight - cy));
-  document.documentElement.classList.add("theme-swap");
-  // apply() at once: waiting for animation frames here would hang (the page does not paint during the update)
-  // and abort the transition. The new look is shown live, so the maps redrawing a frame later still appear.
-  const vt = document.startViewTransition(() => { apply(); });
-  vt.ready.then(() => {
-    document.documentElement.animate(
-      { clipPath: [`circle(0px at ${cx}px ${cy}px)`, `circle(${R}px at ${cx}px ${cy}px)`] },
-      { duration: 950, easing: "cubic-bezier(.65,0,.25,1)", pseudoElement: "::view-transition-new(root)" });
-  }).catch(() => {});
-  vt.finished.finally(() => {
-    document.documentElement.classList.remove("theme-swap");
-    if (toDark) {
-      play("stars", innerWidth / 2, 190, { scale: Math.max(2, Math.ceil(innerWidth / 320)), z: 70 }).then((h) => h && setTimeout(() => h.stop(), 2600));
-    } else play("sun", cx, cy, { z: 70 }).then((h) => h && setTimeout(() => h.stop(), 1400));
+  if (swapping) return;
+  if (!enabled() || !btn) { apply(); return; }
+  swapping = true;
+  ensureLayer();
+  const from = LOOK[toDark ? "light" : "dark"], to = LOOK[toDark ? "dark" : "light"];
+  const br = btn.getBoundingClientRect(), head = document.querySelector(".top")?.getBoundingClientRect();
+  const bx = (br.left + br.width / 2) / PX, by = (br.top + br.height / 2) / PX, bBottom = br.bottom / PX;
+  const FY = Math.round(((head ? head.bottom : br.bottom) + 84) / PX);       // the ground under the miner
+  const MX = Math.round(bx - 50), LX = Math.round(bx - 28);
+  const shakeEls = [document.querySelector(".top"), document.querySelector("main")].filter(Boolean);
+  const done = {}, once = (k) => (done[k] ? false : (done[k] = true));
+  let t = 0, swapped = false;
+  const smoke = () => (swapped ? to : from).smoke;
+  const A0 = 0.8, A1 = -1.0;
+  // timeline (s): lever rises .00–.25 · miner jumps in .00–.28 · reach .28–.40 · pull .40–.60 · CLUNK .60 (sparks,
+  // shake, lamp) · pulse up the wire .60–.74 · button flash .74 · blocks cover .74–1.10 · swap · uncover –1.53 ·
+  // let go 1.55 (lever springs back) · wire reels in 1.62–1.98 · gem dims · miner hops + poofs 2.18 ·
+  // block cracks 2.22 / 2.32 / 2.42 · shatters 2.52 · end 3.0
+  const W0 = 0.74, COV = 0.36, HOLD = 0.07, SW = W0 + COV;
+  actors.add({
+    step(dt) {
+      t += dt;
+      if (t >= SW && !swapped) { swapped = true; try { apply(); } catch (e) { console.error(e); } }
+      const sh = t > 0.6 && t < 0.74 ? Math.round(rnd(-1.5, 1.5) * (1 - (t - 0.6) / 0.14)) : 0;
+      for (const el of shakeEls) el.style.transform = sh ? `translate(${sh * 2}px, ${Math.round(rnd(-1, 1)) * 2}px)` : "";
+      if (t > 3.0) { swapping = false; for (const el of shakeEls) el.style.transform = ""; return false; }
+      return true;
+    },
+    draw(c, now) {
+      const a = t < 0.4 ? A0 : t < 1.55 ? A0 + (A1 - A0) * inout((t - 0.4) / 0.2) : A1 + (A0 - A1) * back((t - 1.55) / 0.22);
+      const rise = ease(t / 0.25), crack = t < 2.22 ? 0 : t < 2.32 ? 1 : t < 2.42 ? 2 : 3, gone = t >= 2.52;
+      const dim = t < 1.75 ? 1 : 1 - clamp((t - 1.75) / 0.4), lamp = t >= 0.6 && t < 2.15;
+      const gem = t < 0.6 ? "#e0453a" : dim > 0.05 ? to.gem : "#4a4f5a";
+      if (once("rise")) particles(parts, LX, FY, ["#b8b8b8", "#8f8f8f", smoke()[1]], 10, { sp: 20, up: 15, g: 60, life: 0.45 });
+      // the wave of blocks from the button (drawn first: the miner, lever and wire stay on top)
+      if (t > W0 && t < W0 + COV * 2 + HOLD + 0.3) {
+        const tt = t - W0, C = 10, maxd = Math.hypot(W, H);
+        for (let y = 0; y < H; y += C) for (let x = 0; x < W; x += C) {
+          const d = Math.hypot(x + C / 2 - bx, y + C / 2 - by) / maxd;
+          const s = tt < COV ? clamp((tt - d * COV * 0.7) / (COV * 0.3)) : tt < COV + HOLD ? 1 : 1 - clamp((tt - COV - HOLD - d * COV * 0.7) / (COV * 0.3));
+          if (s <= 0) continue;
+          const sz = Math.ceil(C * s), qx = x + ((C - sz) >> 1), qy = y + ((C - sz) >> 1);
+          R(c, qx, qy, sz, sz, to.ink);
+          if (sz > 2) { R(c, qx + 1, qy + 1, sz - 2, sz - 2, to.cell); if (sz > 5) R(c, qx + 1, qy + 1, sz - 3, 1, "rgba(255,255,255,.12)"); }
+        }
+      }
+      // the wire: lights up, carries the pulse, then reels back into the block with sparks at its tip
+      const wx0 = LX + 7, wy = FY - 3, wx1 = Math.round(bx), wy1 = Math.round(bBottom) + 1, seg0 = Math.max(1, wx1 - wx0), tot = seg0 + Math.max(1, wy - wy1);
+      const at = (d) => (d < seg0 ? [wx0 + d, wy] : [wx1, wy - (d - seg0)]);
+      if (t > 0.55 && t < 2.0) {
+        const len = t > 1.62 ? tot * (1 - inout((t - 1.62) / 0.36)) : tot;
+        c.globalAlpha = t < 0.6 ? clamp((t - 0.55) / 0.05) : 1;
+        for (let d = 0; d <= len; d++) { const [x, y] = at(d); R(c, x, y, 1, 1, "#3b2414"); }
+        c.globalAlpha = 1;
+        const litTo = t < 0.6 ? 0 : clamp((t - 0.6) / 0.14) * tot, drain = t > 1.62 ? 1 - clamp((t - 1.62) / 0.3) : 1;
+        c.globalAlpha = drain;
+        for (let d = 0; d < Math.min(litTo, len); d += 4) { const [x, y] = at(d); R(c, x, y, 1, 1, to.gem); }
+        c.globalAlpha = 1;
+        if (t >= 0.6 && t < 0.78) {
+          const k = clamp((t - 0.6) / 0.14) * tot;
+          for (let j = 0; j < 6; j++) { const d = k - j; if (d < 0 || d > tot) continue; const [x, y] = at(d); R(c, x - 1, y - 1, 3, 3, j ? `rgba(${to.glow},${0.8 - j * 0.12})` : "#ffffff"); }
+        }
+        if (t > 1.62 && len > 1) { const [x, y] = at(len); R(c, x - 1, y - 1, 3, 3, "#ffffff"); if (Math.random() < 0.6) particles(parts, x, y, ["#fff3a0", to.gem], 1, { sp: 25, up: 15, life: 0.3 }); }
+      }
+      if (t >= 1.98 && once("plug")) particles(parts, wx0, wy, ["#fff3a0", to.gem, "#ffffff"], 6, { sp: 22, up: 12, life: 0.35 });
+      // the switch button lights up when the pulse reaches it
+      if (t > 0.72 && t < 0.95) {
+        c.globalAlpha = 1 - (t - 0.72) / 0.23; c.strokeStyle = "#fff3a0"; c.lineWidth = 1;
+        const x0 = Math.round(br.left / PX), y0 = Math.round(br.top / PX), w0 = Math.round(br.width / PX), h0 = Math.round(br.height / PX);
+        c.strokeRect(x0 - 0.5, y0 - 0.5, w0 + 1, h0 + 1); c.strokeRect(x0 - 2.5, y0 - 2.5, w0 + 5, h0 + 5); c.globalAlpha = 1;
+      }
+      if (t >= 0.74 && once("btn")) particles(parts, bx, by, [to.gem, "#ffffff", "#fff3a0"], 12, { sp: 40, g: 40, life: 0.4 });
+      // the lever
+      let lev = null;
+      if (!gone) {
+        const sb = crack ? Math.round(Math.sin(t * 90)) : 0;
+        lev = drawLever(c, LX + sb, FY, a, rise, lamp, gem, lamp ? dim : 0, to.glow, crack, now);
+        if (crack && once("crack" + crack)) particles(parts, LX, FY - 6, ["#727272", "#a9a9a9"], 3, { sp: 14, up: 8, life: 0.3, floor: FY + 2 });
+      }
+      if (t >= 0.6 && once("clunk") && lev) {
+        particles(parts, lev.pvx, lev.pvy, ["#fff3a0", "#ffd34d", "#ffffff", to.gem], 14, { sp: 45, up: 20, life: 0.45 });
+        particles(parts, lev.kx, lev.ky, [to.gem, "#ffffff"], 8, { sp: 30, life: 0.4 });
+      }
+      if (t >= 1.55 && once("spring")) particles(parts, LX, FY - 12, ["#d1a26a", "#ffffff"], 4, { sp: 20, up: 10, life: 0.3 });
+      if (gone && once("shatter")) {
+        const sy = FY - 9;
+        for (let i = 0; i < 16; i++) {
+          const cx = LX - 6 + (i % 4) * 3 + 1, cy = sy + 1 + Math.floor(i / 4) * 2, an = Math.atan2(cy - (sy + 4), cx - LX) + rnd(-0.3, 0.3);
+          parts.push({ x: cx, y: cy, vx: Math.cos(an) * rnd(25, 50), vy: rnd(-55, -30), g: 220, t: 0, life: rnd(0.7, 1), c: ["#8f8f8f", "#727272", "#a9a9a9", "#5e5e5e"][i % 4], s: 2, grow: 0, floor: FY + 2 });
+        }
+        for (let i = 0; i < 5; i++) parts.push({ x: LX - 2 + i, y: FY - 14, vx: rnd(-10, 10), vy: rnd(-55, -35), g: 200, t: 0, life: 0.6, c: ["#b07a44", "#3b2414"][i % 2], s: 1, grow: 0, floor: FY + 2 });
+        particles(parts, LX, FY - 16, ["#ffffff", to.gem], 6, { sp: 18, up: 10, g: -5, life: 0.5 });
+        particles(parts, LX, FY - 2, [smoke()[1], smoke()[2]], 8, { sp: 14, up: 5, g: -3, life: 0.55, s: 2, grow: 4 });
+      }
+      // the miner
+      if (!done.poof) {
+        let fy = FY; const o = {};
+        if (t < 0.28) { const k = t / 0.28; fy = FY - Math.sin(k * Math.PI) * 12 - (1 - k) * 30; o.air = true; }
+        else if (t < 0.34) o.crouch = 2;
+        if (t >= 0.28 && once("land")) particles(parts, MX + 5, FY, [smoke()[1], smoke()[2]], 8, { sp: 16, up: 6, g: -4, life: 0.5, s: 2, grow: 3 });
+        if (lev && t >= 0.28 && t < 0.4) { const k = ease((t - 0.28) / 0.12), sx = MX + 8, sy = FY - 9; o.hand = { x: sx + (lev.kx - sx) * k, y: sy + (lev.ky - sy) * k }; }
+        if (lev && t >= 0.4 && t < 1.55) { o.hand = { x: lev.kx, y: lev.ky }; const k = inout((t - 0.4) / 0.2); o.lean = -Math.round(k * 2); o.crouch = Math.round(k); if (t > 0.6 && t < 0.7) o.crouch = 2; }
+        o.lamp = toDark ? swapped : !swapped;
+        o.wave = !toDark && swapped && t > 1.6 && t < 1.98;
+        if (t > 1.98 && t < 2.06) o.crouch = 2;
+        if (t >= 2.06) { fy = FY - Math.sin(clamp((t - 2.06) / 0.12) * Math.PI * 0.5) * 7; o.air = true; }
+        if (t < 2.18) drawMiner(c, MX, fy, o, now);
+        else if (once("poof")) {
+          const cx = MX + 5, cy = FY - 16;
+          particles(parts, cx, cy, smoke(), 12, { sp: 16, up: 8, g: -6, life: 0.6, s: 2, grow: 5 });
+          particles(parts, cx, cy, ["#f2b632", "#c4352a", "#8a5a36", "#e8b68a"], 14, { sp: 35, floor: FY + 2 });
+          if (toDark) particles(parts, cx, cy - 4, ["#ffd34d", "#fff3a0"], 8, { sp: 12, up: 25, g: -10, life: 0.8 });
+        }
+      }
+    },
   });
+  kick();
 }
 
 window.cmFx = {
   enabled,
   setEnabled(on) {
     localStorage.setItem("cm.fx", on ? "on" : "off");
-    if (!on) for (const e of live) { e.canvas.remove(); live.delete(e); }
+    if (!on) { actors.clear(); parts = []; for (const l of locals) l.stop(); if (g) g.clearRect(0, 0, W, H); swapping = false; kick(); }
     document.dispatchEvent(new Event("cm:fx"));
   },
-  play, playAt, swapTheme,
+  pop, sparkle, loader, ambient, swapTheme,
+  // checking by eye in a hidden tab (no animation frames there): run the effects forward by `sec` seconds
+  advance(sec) { for (let i = 0; i < Math.round(sec / 0.016); i++) tick(0.016, performance.now() + i * 16); },
 };
 document.dispatchEvent(new Event("cm:fx"));
 
-// a map built just before this page loaded (start screen or "Dựng lại"): a little celebration
+// a map built just before this page loaded (start screen or "Dựng lại"): blocks burst from the bottom
 if (sessionStorage.getItem("cm.fx.built")) {
   sessionStorage.removeItem("cm.fx.built");
-  setTimeout(() => play("confetti", innerWidth / 2, innerHeight - 40, { z: 70 }), 700);
+  setTimeout(() => {
+    if (!enabled()) return;
+    ensureLayer();
+    const cols = ["#5fa83a", "#3b6fd8", "#f2b632", "#d63f2e", "#8a4cc6", "#4fd6d0", "#ffffff"];
+    for (let i = 0; i < 5; i++) particles(parts, W * (0.3 + i * 0.1), H - 4, cols, 10, { dir: -Math.PI / 2, spread: 1.1, sp: 70, g: 90, life: 1.3, s: 2 });
+    kick();
+  }, 600);
 }

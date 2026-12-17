@@ -139,7 +139,7 @@
   let mmLoad = null, mmSeq = 0;
   function theme() {
     const t = document.documentElement.dataset.theme === "light" ? "light" : "dark";
-    return document.documentElement.dataset.style === "vintage" ? "vintage-" + t : t;
+    return document.documentElement.dataset.style === "block" ? "block-" + t : t;
   }
   function loadMermaid() {
     if (!mmLoad) mmLoad = new Promise((ok, bad) => {
@@ -156,12 +156,12 @@
     if (!els.length) return;
     try { await loadMermaid(); } catch { return; }
     const th = theme();
-    const vint = th.startsWith("vintage"), darkTh = th.endsWith("dark");
+    const vint = th.startsWith("block"), darkTh = th.endsWith("dark");
     window.mermaid.initialize({ startOnLoad: false, securityLevel: "strict", fontFamily: "Segoe UI, system-ui, sans-serif",
       theme: vint ? "base" : th === "light" ? "default" : "dark",
       themeVariables: !vint ? undefined : darkTh
-        ? { background: "#2a2119", primaryColor: "#33281e", primaryTextColor: "#efe4cc", primaryBorderColor: "#c3ae8a", lineColor: "#79a9c9", secondaryColor: "#2a2119", tertiaryColor: "#221a14", textColor: "#efe4cc" }
-        : { background: "#fbf5e6", primaryColor: "#f3e8cf", primaryTextColor: "#2e241a", primaryBorderColor: "#3b2f22", lineColor: "#2f5d7c", secondaryColor: "#efe4cc", tertiaryColor: "#fbf5e6", textColor: "#2e241a" } });
+        ? { background: "#2b2f3a", primaryColor: "#343947", primaryTextColor: "#e9edf5", primaryBorderColor: "#0c0d11", lineColor: "#5aa2ff", secondaryColor: "#2b2f3a", tertiaryColor: "#20232c", textColor: "#e9edf5" }
+        : { background: "#fbf8f0", primaryColor: "#efe9da", primaryTextColor: "#1e1e1e", primaryBorderColor: "#1e1e1e", lineColor: "#2f63c9", secondaryColor: "#e9e4d6", tertiaryColor: "#fbf8f0", textColor: "#1e1e1e" } });
     for (const el of els) {
       if (!el.isConnected) continue;
       const src = el.dataset.src, key = th + "\n" + src;

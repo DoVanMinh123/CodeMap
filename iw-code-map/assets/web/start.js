@@ -39,14 +39,11 @@
   }
 
   /* ---------- screens ---------- */
-  // vintage effects on this screen: fireflies (dark) / falling leaves (light) along the bottom, a turning rune
-  // circle while a map builds (fx.js; nothing when effects are off)
-  let ambient = null, rune = null;
-  async function startAmbient() {
+  // block-look effects on this screen: drifting clouds (day) / stars (night), blocks stacking while a map builds
+  let ambient = null, loader = null;
+  function startAmbient() {
     stopAmbient();
-    const h = await window.cmFx?.play(document.documentElement.dataset.theme === "dark" ? "fireflies" : "leaves", 0, 0,
-      { parent: el, cover: true, scale: 3, opacity: document.documentElement.dataset.theme === "dark" ? 0.85 : 0.35, z: 0 });
-    if (el.hidden) h?.remove(); else ambient = h;
+    if (!el.hidden) ambient = window.cmFx?.ambient(el) || null;
   }
   function stopAmbient() { ambient?.remove(); ambient = null; }
   function show(view) {
@@ -58,7 +55,7 @@
   function hide() {
     el.hidden = true;
     document.body.classList.remove("starting");
-    stopAmbient(); rune?.remove(); rune = null;
+    stopAmbient(); loader?.stop(); loader = null;
   }
   document.addEventListener("cm:theme", () => { if (!el.hidden) startAmbient(); });
   document.addEventListener("cm:fx", () => { if (!el.hidden && !ambient) startAmbient(); });
@@ -136,7 +133,7 @@
         <div class="st-path">${esc(info.project)}</div>
         ${warn.map((w) => `<div class="st-warn">${esc(w)}</div>`).join("")}
         ${busy ? `
-          <div class="st-rune vintage-only" id="stRune"></div>
+          <div class="st-loader block-only" id="stLoader"></div>
           <ol class="st-steps">${steps}</ol>
           <div class="st-bar"><i style="width:${step <= 1 ? 5 + Math.min(st.seconds, 80) * 0.6 : step === 2 ? 72 : 93}%"></i></div>
           <div class="st-line">${esc(st.line || "")}</div>
@@ -152,15 +149,13 @@
       </div>`;
     $("#stBuild")?.addEventListener("click", build);
     $("#stOther")?.addEventListener("click", async () => { await refresh(); render("list"); });
-    const slot = $("#stRune");
-    if (!slot) { rune?.remove(); rune = null; }
-    else if (rune && rune.canvas) slot.appendChild(rune.canvas);     // kept turning across progress redraws
-    else if (!rune) {
-      rune = { canvas: null };
-      window.cmFx?.play("rune", slot.clientWidth / 2, 130, { parent: slot, scale: 1.5 }).then((h) => {
-        if (!h || !$("#stRune")) { h?.remove(); rune = null; return; }
-        rune = h;
-      });
+    // the block loader keeps running across progress redraws (its canvas moves into the new slot)
+    const slot = $("#stLoader");
+    if (!slot) { loader?.stop(); loader = null; }
+    else {
+      if (!loader) loader = window.cmFx?.loader(slot) || null;
+      else if (loader.canvas) slot.appendChild(loader.canvas);
+      loader?.step(step);
     }
   }
 

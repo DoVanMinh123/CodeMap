@@ -1,17 +1,17 @@
 <!doctype html>
-<html lang="vi" data-theme="light" data-style="vintage">
+<html lang="vi" data-theme="light" data-style="block">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CodeMap</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22%3E%3Crect width=%2224%22 height=%2224%22 rx=%226%22 fill=%22%237c5cff%22/%3E%3Cg fill=%22none%22 stroke=%22white%22 stroke-width=%222%22 stroke-linecap=%22round%22%3E%3Cpath d=%22M8 8l4 8 4-8M8.6 7h6.8%22/%3E%3C/g%3E%3Cg fill=%22white%22%3E%3Ccircle cx=%227%22 cy=%227%22 r=%222.3%22/%3E%3Ccircle cx=%2217%22 cy=%227%22 r=%222.3%22/%3E%3Ccircle cx=%2212%22 cy=%2217%22 r=%222.3%22/%3E%3C/g%3E%3C/svg%3E">
 <script>
-  // Look (vintage = default, classic = the old neon / light look kept to compare) and light / dark, set before the
-  // page paints. Vintage starts light (paper); classic keeps its old default (dark).
+  // Look (block = default pixel-block style, classic = the old neon / light look kept to compare) and light / dark,
+  // set before the page paints. Block starts light (day); classic keeps its old default (dark).
   (function () {
-    const st = localStorage.getItem("cm.style") === "classic" ? "classic" : "vintage";
+    const st = localStorage.getItem("cm.style") === "classic" ? "classic" : "block";
     document.documentElement.dataset.style = st;
-    document.documentElement.dataset.theme = localStorage.getItem("cm.theme") || (st === "vintage" ? "light" : "dark");
+    document.documentElement.dataset.theme = localStorage.getItem("cm.theme") || (st === "block" ? "light" : "dark");
   })();
 </script>
 <link rel="stylesheet" href="style.css">
@@ -45,8 +45,8 @@
 
 <main>
   <aside class="side">
-    <!-- vintage look: a short guide for people new to code + what the colours mean (app.js: setupGuide) -->
-    <div class="v-guide vintage-only" id="vGuide">
+    <!-- block look: a short guide for people new to code + what the colours mean (app.js: setupGuide) -->
+    <div class="v-guide block-only" id="vGuide">
       <section class="v-sec">
         <div class="v-head v-blue blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l3 6 6 1-4.5 4.3L17.5 20 12 17l-5.5 3 1-6.7L3 9l6-1z"/></svg>Bắt đầu từ đây
           <button class="v-fold" id="vGuideFold" title="Thu gọn / mở">▾</button></div>
@@ -280,12 +280,12 @@
       <h4>Giao diện</h4>
       <div class="look-row">
         <div class="seg" id="styleSeg">
-          <button data-v="vintage">Vintage</button>
+          <button data-v="block">Khối pixel</button>
           <button data-v="classic">Cổ điển (cũ)</button>
         </div>
         <label class="check" id="fxLbl" style="margin:0"><input type="checkbox" id="fxOn"> Hiệu ứng</label>
       </div>
-      <p class="muted">Vintage: giấy cũ, nút ☾ / ☀ trên cùng đổi sang bản tối / sáng. Cổ điển: giao diện trước đây, để so. Hiệu ứng chỉ có ở Vintage và tự tắt khi Windows bật "giảm chuyển động".</p>
+      <p class="muted">Khối pixel: nút ☾ / ☀ trên cùng đổi ngày / đêm. Cổ điển: giao diện trước đây, để so. Hiệu ứng chỉ có ở Khối pixel và tự tắt khi Windows bật "giảm chuyển động".</p>
       <div id="updHelp" hidden>
         <h4>Phiên bản</h4>
         <div class="upd-help">

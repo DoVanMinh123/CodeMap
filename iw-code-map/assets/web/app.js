@@ -45,7 +45,7 @@ const HOT_FLAGS = new Set(["unity-component", "unity-so", "unity-message", "seri
 
 const $ = (s) => document.querySelector(s);
 const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-const isVintage = () => document.documentElement.dataset.style === "vintage";
+const isBlock = () => document.documentElement.dataset.style === "block";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 const state = {
@@ -196,7 +196,7 @@ function graphStyle() {
   const fam = { call: css("--e-call"), event: css("--e-event"), type: css("--e-type"), unity: css("--e-unity"), use: css("--e-use") };
   const col = { type: css("--type"), method: css("--method"), data: css("--data"), asset: css("--asset") };
   const ink = css("--ink"), card = css("--card"), bg = css("--bg");
-  if (isVintage()) return vintageGraphStyle(fam, col, ink, card);
+  if (isBlock()) return blockGraphStyle(fam, col, ink, card);
   return [
     { selector: "node", style: {
       shape: "round-rectangle", label: "data(label)", "font-size": 12, "font-family": "Segoe UI, system-ui, sans-serif",
@@ -235,12 +235,11 @@ function graphStyle() {
     { selector: "edge.neat.dim", style: { opacity: 0.07 } },
   ];
 }
-// Vintage: every node is a round stamp (ink ring, colour of its kind), its name beside it on the outer side
+// Block look: every node is a round bead (ink ring, colour of its kind), its name beside it on the outer side
 // (left column: to the left, right column: to the right; the centre: a paper tag under it). Lines are soft curves
 // that leave / reach the side of each circle ("curvy" edges, neatEdges) and stop at its ring.
-function vintageGraphStyle(fam, col, ink, card) {
-  const dark = document.documentElement.dataset.theme === "dark";
-  const ring = dark ? css("--ink") : css("--edge"), head = css("--head") || "Cambria, serif";
+function blockGraphStyle(fam, col, ink, card) {
+  const ring = css("--edge"), head = "Segoe UI, system-ui, sans-serif";
   return [
     { selector: "node", style: {
       shape: "ellipse", width: 22, height: 22, "background-color": (e) => col[e.data("cat")],
@@ -254,7 +253,7 @@ function vintageGraphStyle(fam, col, ink, card) {
     { selector: "node[level=2]", style: { width: 17, height: 17, "font-size": 11, opacity: 0.9 } },
     { selector: "node.center", style: {
       width: 40, height: 40, "border-width": 3.5, "text-valign": "bottom", "text-halign": "center", "text-margin-x": 0, "text-margin-y": 8,
-      "font-family": head, "font-size": 14, "font-weight": 700, "text-background-opacity": 1, "text-background-padding": 4,
+      "font-family": head, "font-size": 13.5, "font-weight": 800, "text-background-opacity": 1, "text-background-padding": 4,
       "text-background-shape": "rectangle", "text-border-width": 2, "text-border-color": ring, "text-border-opacity": 1,
     }},
     { selector: "node.selected", style: { "border-color": css("--accent"), "border-width": 3.5,
@@ -301,7 +300,7 @@ function sidesLayout(g) {
       ns.forEach((n, i) => {
         const c = Math.floor(i / PER_COL);
         const inCol = Math.min(PER_COL, ns.length - c * PER_COL);
-        const half = neat && !isVintage() ? textWidth(label(n), TYPE_KINDS.has(n.k)) / 2 : 0; // vintage: circles, names outside
+        const half = neat && !isBlock() ? textWidth(label(n), TYPE_KINDS.has(n.k)) / 2 : 0; // block look: circles, names outside
         // Every other column sits half a row lower, so horizontal lines from an outer column pass between
         // the boxes of the inner column instead of straight through them.
         pos[n.id] = { x: side * (x0 + c * COL + half), y: (i - c * PER_COL - (inCol - 1) / 2) * ROW + (c % 2) * ROW / 2,
@@ -337,7 +336,7 @@ function neatEdges(g, layout) {
       const touchesCentre = p.s === centre || p.d === centre;
       const sameSide = Math.sign(a.x) === Math.sign(b.x);
       const sameColumn = a.col !== undefined && a.col === b.col; // e.g. two tests that use each other: keep a curve
-      if (!sameColumn && (touchesCentre || sameSide) && isVintage()) {
+      if (!sameColumn && (touchesCentre || sameSide) && isBlock()) {
         // S-curve: control points level with each end, half way across (horizontal at both circles)
         const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1;
         if (Math.abs(dy) > 2 && Math.abs(dx) > 20) {
@@ -404,8 +403,8 @@ function focusStatus() {
 
 cy.on("tap", "node", (ev) => {
   selectNode(ev.target.data("raw"));
-  const r = $("#cy").getBoundingClientRect(), p = ev.target.renderedPosition();
-  window.cmFx?.play("burst", r.left + p.x, r.top + p.y + 10);
+  const r = $("#cy").getBoundingClientRect(), p = ev.target.renderedPosition(), n = ev.target;
+  window.cmFx?.pop(r.left + p.x, r.top + p.y, n.renderedOuterWidth() / 2, n.style("background-color"));
 });
 cy.on("dbltap", "node", (ev) => { const id = ev.target.id(); if (id !== state.center && id !== state.graph?.center) loadCenter(id, true); });
 cy.on("tap", (ev) => { if (ev.target === cy && state.graph) selectNode(state.graph.nodes.find((n) => n.level === 0)); });
@@ -979,7 +978,7 @@ document.querySelectorAll("details.fold").forEach((d) => {
 function restyle(lookChanged) {  // colours changed (light / dark, or the look): redraw what reads them
   applyThemeIcon();
   cy.style(graphStyle());
-  if (lookChanged && state.mode === "focus" && state.graph) render(state.graph); // vintage places circles and curves differently
+  if (lookChanged && state.mode === "focus" && state.graph) render(state.graph); // the block look places circles and curves differently
   ov?.setTheme();
   if (state.selected && !$("#panel").hidden) selectNode({ id: state.selected }); // dot colours come from CSS at render
   document.dispatchEvent(new Event("cm:theme"));
@@ -993,11 +992,11 @@ $("#themeBtn").addEventListener("click", () => {
   };
   if (window.cmFx) window.cmFx.swapTheme(apply, $("#themeBtn"), next === "dark"); else apply();
 });
-// help dialog: look (vintage / classic) and effects on / off
+// help dialog: look (block / classic) and effects on / off
 function syncLook() {
   document.querySelectorAll("#styleSeg button").forEach((b) => b.classList.toggle("on", b.dataset.v === document.documentElement.dataset.style));
   $("#fxOn").checked = localStorage.getItem("cm.fx") !== "off";
-  $("#fxLbl").style.opacity = isVintage() ? "" : ".5";
+  $("#fxLbl").style.opacity = isBlock() ? "" : ".5";
 }
 document.querySelectorAll("#styleSeg button").forEach((b) => b.addEventListener("click", () => {
   if (b.dataset.v === document.documentElement.dataset.style) return;
@@ -1009,7 +1008,7 @@ document.querySelectorAll("#styleSeg button").forEach((b) => b.addEventListener(
 $("#fxOn").addEventListener("change", (e) => window.cmFx ? window.cmFx.setEnabled(e.target.checked) : localStorage.setItem("cm.fx", e.target.checked ? "on" : "off"));
 syncLook();
 
-/* ---------- vintage left panel: guide steps + colour legend (hover = that kind lights up on the map) ---------- */
+/* ---------- block look left panel: guide steps + colour legend (hover = that kind lights up on the map) ---------- */
 (function setupGuide() {
   const g = $("#vGuide");
   if (localStorage.getItem("cm.guide") === "closed") g.classList.add("closed");
@@ -1019,7 +1018,7 @@ syncLook();
     localStorage.setItem("cm.guide", g.classList.contains("closed") ? "closed" : "open");
   });
   g.querySelectorAll("[data-step]").forEach((b) => b.addEventListener("click", () => {
-    if (b.dataset.step === "search") { $("#q").focus(); window.cmFx?.playAt("burst", $("#q")); }
+    if (b.dataset.step === "search") $("#q").focus();
     else if (b.dataset.step === "chat") setTab("chat");
     else setStatus(state.mode === "overview" ? "Bấm một chấm trên bản đồ. Bấm đúp để xem quanh nó." : "Bấm một chấm để xem chi tiết, bấm đúp để đổi tâm.");
   }));
