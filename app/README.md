@@ -42,7 +42,9 @@ Python, .NET, thư viện vẽ đồ thị… đã nằm sẵn trong app.
 
 Cách xem từng chế độ (Toàn cảnh, Quanh một nút, Ảnh hưởng, Đường chạy) giống hệt trang web của skill: xem nút **?** trong app.
 
-**Giao diện:** mặc định là Khối pixel. Thanh trên cùng là bầu trời (ngày: hoàng hôn, đêm: trăng sao); nút ☾ / ☀ đổi ngày / đêm. Vùng trống quanh sơ đồ có lá rơi, bướm hoặc đom đóm, không đè lên sơ đồ. Khung trái có 3 bước bắt đầu và chú thích màu (rê chuột vào một màu thì các chấm loại đó sáng lên). Muốn tắt hiệu ứng hoặc dùng lại giao diện cũ: nút **?** → **Giao diện**.
+**Giao diện:** mặc định là Khối pixel. Thanh trên cùng là bầu trời (ngày: hoàng hôn, đêm: trăng sao); nút ☾ / ☀ đổi ngày / đêm. Vùng trống quanh sơ đồ có lá rơi, bướm hoặc đom đóm, không đè lên sơ đồ. Khung trái có 3 bước bắt đầu, chú thích màu (rê chuột vào một màu thì các chấm loại đó sáng lên), và ở Toàn cảnh: Cách xem, Túi đồ (bấm từng ô để ẩn / hiện một loại), Thư mục (bấm để ẩn / hiện, "Chỉ hiện" một thư mục). Muốn tắt hiệu ứng hoặc dùng lại giao diện cũ: nút **?** → **Giao diện**.
+
+**Trợ lý Mực:** lọ mực pixel ngủ ở một góc trống. Bấm vào để hỏi chỗ nào trong app làm gì: Mực dẫn tới, bấm thử và giải thích; câu hỏi về code thì Mực chuyển sang tab Hỏi AI. Tắt ở nút **?** → **Giao diện** → **Trợ lý Mực**.
 
 ---
 

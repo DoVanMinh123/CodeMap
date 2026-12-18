@@ -32,6 +32,7 @@ API (POST, JSON in, NDJSON stream out):
   /api/open {project}                         open a Unity project (folder of it or of its repo)
   /api/forget {map}                           delete one map folder (not the open project's)
   /api/home {folder} | {reset: true}          move every map to another folder (`codemap.py home`)
+  /api/assist {q, items: [[id, name, ways to ask]], engine?}   Mực: which app feature a question means (AI)
 Other API calls answer 409 {noMap: true} while no map is open. Standard library only. Never writes to the project.
 """
 from __future__ import annotations
@@ -1130,6 +1131,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"ok": True} if why is None else {"error": why}, 200 if why is None else 409)
         if path == "/api/home":
             return self.home_api(str(req.get("folder") or "").strip(), bool(req.get("reset")))
+        if path == "/api/assist":  # Mực (the page's helper) asks the machine's AI which app feature a question means
+            body, code = chat.assist(req)
+            return self.json(body, code)
         if ("POST", path[5:]) in self.app_api:
             body, code = self.app_api[("POST", path[5:])](req)
             return self.json(body, code)

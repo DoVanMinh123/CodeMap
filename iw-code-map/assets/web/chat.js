@@ -61,30 +61,98 @@
   $("#chatUseCtx").addEventListener("change", showCtx);
 
   /* ---------- markdown-lite ---------- */
-  const FILE_RE = /((?:[\w.\-]+\/)*[\w.\-]+\.(?:cs|prefab|unity|asset|controller|anim|shader|json|txt|md))(?::(\d+))?/g;
+  // file:line, file:a-b / a–b → a link to that code. Bare file names (no folder, no line) stay text.
+  const FILE_RE = /((?:[\w.\-]+\/)*[\w.\-]+\.(?:cs|prefab|unity|asset|controller|anim|shader|json|txt|md))(?::(\d+)(?:\s*[-–]\s*(\d+))?)?/g;
+  const FILE_ONLY = new RegExp("^" + FILE_RE.source + "$");
   const FILE_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M6 2.5h8l4.5 4.5v14.5H6z"/><path d="M14 2.5V7h4.5"/></svg>`;
-  // file:line → a small chip with the file name (whole path on hover), easy to spot and click
-  function linkFiles(html) {
-    return html.replace(FILE_RE, (m, f, line) => {
-      if (!f.includes("/") && !line) return m;
-      const name = f.split("/").pop();
-      return `<a class="flink chip" data-f="${f}" data-l="${line || ""}" title="Xem code: ${m}">${FILE_SVG}${name}${line ? " : " + line : ""}</a>`;
-    });
+  const isBlock = () => document.documentElement.dataset.style === "block";
+  // file:line → a chip, easy to spot and click (whole path on hover). Block look: the file name only the first time a
+  // file is named in the answer, after that just the lines ("104–117"); classic: "Name.cs : 104".
+  function fileLink(f, a, b, ctx) {
+    const name = f.split("/").pop(), lines = a ? (b ? `${a}–${b}` : a) : "";
+    let label = name + (lines ? " : " + lines : "");
+    if (ctx.block) {
+      const seen = ctx.seen.has(name);
+      ctx.seen.add(name);
+      label = seen && lines ? `<span class="fl-n">dòng</span> ${lines}` : name + (lines ? ` <span class="fl-l">${lines}</span>` : "");
+    }
+    return `<a class="flink chip" data-f="${f}" data-l="${a || ""}" title="Xem code: ${f}${lines ? ":" + lines : ""}">${FILE_SVG}${label}</a>`;
   }
+  function linkFiles(html, ctx) {
+    return html.replace(FILE_RE, (m, f, a, b) => !f.includes("/") && !a ? m : fileLink(f, a, b, ctx));
+  }
+  // inside backticks a path may hold spaces ("Prefabs/Card Big Variant.prefab:1"): the backticks mark where it ends
+  const FILE_SP_ONLY = new RegExp("^" + FILE_RE.source.replace(/\[\\w\.\\-\]/g, "[\\w.\\- ]") + "$");
+  // the AI's source labels (rules.md): [đọc code] / [bản đồ] / [giả định] → small tags; a guess reads "chưa chắc"
+  const SRC_RE = /\[\s*(?:đã\s+)?(đọc code|bản đồ|giả định|suy luận)\s*\]/gi;
+  const SRC_ONLY = new RegExp("^" + SRC_RE.source + "$", "i");
+  const srcTag = (w) => /đọc/i.test(w) ? `<span class="cc-src ok">đã đọc code</span>`
+    : /bản/i.test(w) ? `<span class="cc-src">theo bản đồ</span>` : `<span class="cc-badge">chưa chắc</span>`;
   // risk words the review skill writes (CAO / VỪA / THẤP / CHƯA RÕ / MỚI) → coloured labels
   const RISK = { "CAO": "hi", "VỪA": "mid", "THẤP": "lo", "CHƯA RÕ": "unk", "MỚI": "new" };
   const RISK_RE = /(^|[\s(\[:>·—-])(CHƯA RÕ|CAO|VỪA|THẤP|MỚI)(?=[\s,.;:)\]<·—-]|$)/g;
   const riskBadges = (s) => s.replace(RISK_RE, (m, pre, w) => `${pre}<span class="risk ${RISK[w]}">${w[0] + w.slice(1).toLowerCase()}</span>`);
-  function inline(s) {
+  function inline(s, ctx) {
     // s is already escaped. Markdown links (Codex writes [path:line](C:/…/path:line)) keep only their text;
-    // the path in it becomes a file link below.
-    s = s.replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, "$1");
-    return linkFiles(riskBadges(s))
-      .replace(/`([^`]+)`/g, "<code>$1</code>")
-      .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+    // the path in it becomes a file link below. `code` spans are set aside first: a `File.cs:12` in backticks is a
+    // file link (not a link inside a code box), other code is never touched by the link / bold / risk rules.
+    const keep = [];
+    s = s.replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, "$1")
+      .replace(/`([^`\n]+:\d+)`\s*[–-]\s*(\d+)/g, "`$1-$2`")    // `File.cs:104`–117 → one link for 104–117
+      .replace(/`([^`]+)`/g, (m, c) => {
+        const t = c.trim(), sp = t.match(FILE_SP_ONLY);
+        keep.push(ctx.block && SRC_ONLY.test(t) ? t.replace(SRC_RE, (x, w) => srcTag(w))
+          : FILE_ONLY.test(t) && (t.includes("/") || t.includes(":")) ? linkFiles(t, ctx)
+          : sp && (sp[1].includes("/") || sp[2]) ? fileLink(sp[1], sp[2], sp[3], ctx)
+          : `<code${t.length > 34 ? ' class="long"' : ""}>${c}</code>`);
+        return `\u0000${keep.length - 1}\u0000`;
+      });
+    if (ctx.block) s = s.replace(SRC_RE, (x, w) => { keep.push(srcTag(w)); return `\u0000${keep.length - 1}\u0000`; });
+    s = linkFiles(riskBadges(s), ctx).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+    s = s.replace(/\u0000(\d+)\u0000/g, (m, i) => keep[+i]);
+    // block look: a link pill needs no brackets around it ("… lại (dòng 228). Nhiều …" → "… lại dòng 228. Nhiều …")
+    return ctx.block && !ctx.inCard ? s.replace(/\s*[(（]\s*((?:<a class="flink chip"[^>]*>[\s\S]*?<\/a>(?:\s*(?:,|;)\s*)?)+)\s*[)）]/g, (m, g) => " " + g.trim()) : s;
+  }
+  // block look: "**Label:** text" items → numbered cards, their file links in the card's foot; sentences where the AI
+  // says it is guessing → "chưa chắc"; a "Dễ sai khi sửa / Lưu ý / Rủi ro…" list → a warning box
+  const LABEL_RE = /^\*\*([^*\n]{1,48}?)\s*[:：]?\s*\*\*\s*[:：]?\s*(.+)$/;
+  const UNSURE_RE = /chưa đọc|suy luận|chưa chắc|không chắc|đoán là|chưa kiểm|chưa xác minh|chưa thấy code/i;
+  const WARN_RE = /dễ sai|lưu ý|cẩn thận|rủi ro|cảnh báo|chú ý|cần thử|nguy cơ/i;
+  const CARD_COLORS = ["#3f9a3a", "#2f63c9", "#e07a1c", "#8a4cc6", "#d63f2e", "#1fa39b"];
+  const A = `<a class="flink chip"[^>]*>[\\s\\S]*?</a>`, GROUP = `${A}(?:\\s*(?:,|;|và|&amp;)\\s*${A})*`;
+  const IN_PARENS = new RegExp(`\\s*[(（]\\s*(${GROUP})\\s*[)）]`, "g"), AT_END = new RegExp(`\\s*(?:[–—-]|,?\\s*(?:xem|tại|ở)(?=\\s))?\\s*(${GROUP})\\s*([.。]?)\\s*$`);  // "…, xem <link>." → "…."
+  function unsure(html) {
+    let hit = false;
+    const out = html.split(/(?<=[.!?…])\s+(?=[^\s<a-zà-ỹ]|<(?:b|code)\b)/).map((s) => {
+      if (!UNSURE_RE.test(s.replace(/<[^>]+>/g, ""))) return s;
+      hit = true;
+      return `<span class="cc-unsure">${s}</span>`;
+    }).join(" ");
+    return { html: out, hit };
+  }
+  function card(raw, n, ctx) {
+    const m = raw.match(LABEL_RE);
+    ctx.inCard = true;                 // keep "(link)" whole here: it moves to the card's foot below
+    let body = inline(esc(m ? m[2] : raw), ctx);
+    ctx.inCard = false;
+    const links = [], tags = [];
+    // source tags ("đã đọc code" / "theo bản đồ") go up to the card's head, so they never sit between text and links
+    if (m) body = body.replace(/\s*<span class="cc-src[^"]*">[^<]*<\/span>/g, (t) => { if (!tags.includes(t.trim())) tags.push(t.trim()); return ""; });
+    body = body.replace(IN_PARENS, (x, g) => { links.push(g); return ""; });
+    body = body.replace(AT_END, (x, g, dot) => { links.push(g); return dot; });
+    const u = unsure(body);
+    if (u.hit && m) u.html = u.html.replace(/\s*<span class="cc-badge">chưa chắc<\/span>/g, "");  // the head says it once
+    const anchors = links.flatMap((g) => g.match(new RegExp(A, "g")) || []);   // the links only, not the ", " between them
+    const foot = anchors.length ? `<div class="cc-f">${anchors.join("").replace(/<\/a>/g, " ›</a>")}</div>` : "";
+    // n = 0: a card on its own (one "**Label:** …" paragraph) has no number
+    const head = m ? `<div class="cc-h">${n ? `<i style="background:${CARD_COLORS[(n - 1) % CARD_COLORS.length]}">${n}</i>` : ""}<span>${inline(esc(m[1]), ctx)}</span>`
+      + (tags.length || u.hit ? `<span class="cc-tags">${tags.join("")}${u.hit ? `<span class="cc-badge">chưa chắc</span>` : ""}</span>` : "") + `</div>` : "";
+    return `<div class="chat-card${m ? "" : " plain"}">${head}<div class="cc-b">${u.html}</div>${foot}</div>`;
   }
   function md(src) {
     const out = [];
+    const ctx = { block: isBlock(), seen: new Set() };
+    let warn = null;          // a warning heading waiting for its list
     const parts = src.split(/```/);
     parts.forEach((part, i) => {
       if (i % 2 === 1) { // code block (first line may be the language)
@@ -100,10 +168,35 @@
         return;
       }
       let list = null, table = null;
-      const flush = () => { if (list) { out.push(`<${list.tag}>${list.items.map((x) => `<li>${x}</li>`).join("")}</${list.tag}>`); list = null; } };
+      const heading = (t, cls = "") => `<div class="chat-h${cls}">${inline(esc(t), ctx)}</div>`;
+      const dropWarn = () => { if (warn) { out.push(heading(warn, " warn")); warn = null; } };
+      // block look: a sentence where the AI guesses reads grey + italic in plain text too, not only in cards
+      const text = (r) => ctx.block ? unsure(inline(esc(r), ctx)).html : inline(esc(r), ctx);
+      const warnBox = (h, raws) => `<div class="chat-warn"><div class="cw-h">⚠ ${inline(esc(h), ctx)}</div><ul>${raws.map((r) => `<li>${text(r)}</li>`).join("")}</ul></div>`;
+      const flush = () => {
+        if (!list) return;
+        const raws = list.items;
+        const labelled = raws.filter((r) => LABEL_RE.test(r)).length;
+        if (list.tag === "p") {
+          // "**Label:** …" paragraphs in a row (block look) → cards like a labelled list; one alone has no number
+          dropWarn();
+          out.push(`<div class="chat-cards">${raws.map((r, k) => card(r, raws.length > 1 ? k + 1 : 0, ctx)).join("")}</div>`);
+        } else if (ctx.block && warn) {
+          out.push(warnBox(warn, raws));
+          warn = null;
+        } else if (ctx.block && raws.length >= 2 && labelled >= Math.ceil(raws.length * 0.6)) {
+          dropWarn();
+          out.push(`<div class="chat-cards">${raws.map((r, k) => card(r, k + 1, ctx)).join("")}</div>`);
+        } else {
+          dropWarn();
+          out.push(`<${list.tag}>${raws.map((r) => `<li>${text(r)}</li>`).join("")}</${list.tag}>`);
+        }
+        list = null;
+      };
       const flushTable = () => {
         if (!table) return;
-        const cells = (l) => l.replace(/^\s*\|/, "").replace(/\|\s*$/, "").split("|").map((c) => inline(esc(c.trim())));
+        dropWarn();
+        const cells = (l) => l.replace(/^\s*\|/, "").replace(/\|\s*$/, "").split("|").map((c) => inline(esc(c.trim()), ctx));
         const rows = table.filter((l) => !/^\s*\|?[\s:|-]+\|?\s*$/.test(l)); // drop the |---|---| line
         const sep = table.length > 1 && /^\s*\|?[\s:|-]+\|?\s*$/.test(table[1]);
         const head = sep ? cells(rows.shift()) : null;
@@ -116,17 +209,35 @@
         let m;
         if (/^\s*\|/.test(line)) { flush(); (table ||= []).push(line); continue; }
         flushTable();
-        if ((m = line.match(/^\s*[-*•]\s+(.*)$/))) { if (!list || list.tag !== "ul") { flush(); list = { tag: "ul", items: [] }; } list.items.push(inline(esc(m[1]))); continue; }
-        if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) { if (!list || list.tag !== "ol") { flush(); list = { tag: "ol", items: [] }; } list.items.push(inline(esc(m[1]))); continue; }
+        if ((m = line.match(/^\s*[-*•]\s+(.*)$/))) { if (!list || list.tag !== "ul") { flush(); list = { tag: "ul", items: [] }; } list.items.push(m[1]); continue; }
+        if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) { if (!list || list.tag !== "ol") { flush(); list = { tag: "ol", items: [] }; } list.items.push(m[1]); continue; }
+        if (!line.trim()) { if (list?.tag !== "p") flush(); continue; }   // blank lines between "**Label:**" paragraphs keep them together
+        const lm = ctx.block && line.trim().match(LABEL_RE);
+        if (lm && list?.tag === "p" && !WARN_RE.test(lm[1]) && !/^(?:Tóm tắt|Kết luận|TL;DR)$/i.test(lm[1].trim())) { list.items.push(line.trim()); continue; }
         flush();
-        if (!line.trim()) continue;
-        if ((m = line.match(/^#{1,6}\s+(.*)$/))) { out.push(`<div class="chat-h">${inline(esc(m[1]))}</div>`); continue; }
+        // a heading: "## X" (classic + block) or a line that is only bold text "**X:**" (block)
+        const h = line.match(/^#{1,6}\s+(.*)$/) || (ctx.block && line.match(/^\s*\*\*([^*]+?)\s*[:：]?\s*\*\*\s*[:：]?\s*$/));
+        if (h) {
+          dropWarn();
+          const t = h[1].replace(/[:：]\s*$/, "");
+          if (ctx.block && WARN_RE.test(t)) { warn = t; continue; }
+          out.push(heading(t));
+          continue;
+        }
+        dropWarn();
         // "Tóm tắt: …" / "Kết luận: …" (or the first paragraph of a long answer, below) → the summary box
-        if ((m = line.match(/^\s*(?:\*\*)?(?:Tóm tắt|Kết luận|TL;DR)(?:\*\*)?\s*[:：]\s*(?:\*\*)?\s*(.+)$/i))) { out.push(`<div class="chat-sum">${inline(esc(m[1].replace(/\*\*$/, "")))}</div>`); continue; }
-        out.push(`<p>${inline(esc(line))}</p>`);
+        if ((m = line.match(/^\s*(?:\*\*)?(?:Tóm tắt|Kết luận|TL;DR)(?:\*\*)?\s*[:：]\s*(?:\*\*)?\s*(.+)$/i))) { out.push(`<div class="chat-sum">${inline(esc(m[1].replace(/\*\*$/, "")), ctx)}</div>`); continue; }
+        if (lm) {
+          // "**Lưu ý:** …" → a warning box; other "**Label:** …" paragraphs gather into cards (flush)
+          if (WARN_RE.test(lm[1])) { out.push(warnBox(lm[1].replace(/[:：]\s*$/, ""), [lm[2]])); continue; }
+          list = { tag: "p", items: [line.trim()] };
+          continue;
+        }
+        out.push(`<p>${text(line)}</p>`);
       }
       flush();
       flushTable();
+      dropWarn();
     });
     // a long answer without its own summary: its opening paragraph is the summary
     if (out.length >= 4 && !out.some((h) => h.startsWith(`<div class="chat-sum">`)) && out[0].startsWith("<p>"))

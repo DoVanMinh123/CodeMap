@@ -47,9 +47,9 @@
   <aside class="side">
     <!-- block look: a short guide for people new to code + what the colours mean (app.js: setupGuide) -->
     <div class="v-guide block-only" id="vGuide">
-      <section class="v-sec">
+      <section class="v-sec" data-sec="steps">
         <div class="v-head v-blue blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l3 6 6 1-4.5 4.3L17.5 20 12 17l-5.5 3 1-6.7L3 9l6-1z"/></svg>Bắt đầu từ đây
-          <button class="v-fold" id="vGuideFold" title="Thu gọn / mở">▾</button></div>
+          <button class="v-fold" title="Thu gọn / mở" aria-expanded="true">▾</button></div>
         <div class="v-body v-steps">
           <button class="v-it" data-step="search" title="Bấm để tới ô tìm"><span class="v-ic moss"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg><span class="v-n">1</span></span>
             <span class="v-t"><b>Tìm một phần code</b><small>Gõ tên vào ô tìm ở trên</small></span><span class="v-go">Thử →</span></button>
@@ -59,8 +59,9 @@
             <span class="v-t"><b>Hỏi AI về nó</b><small>Hỏi bằng lời thường, khung bên phải</small></span><span class="v-go">Mở →</span></button>
         </div>
       </section>
-      <section class="v-sec legend">
-        <div class="v-head plum"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3z"/><path d="M9 3v15M15 6v15"/></svg>Màu trên bản đồ</div>
+      <section class="v-sec legend" data-sec="legend">
+        <div class="v-head plum"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3z"/><path d="M9 3v15M15 6v15"/></svg>Màu trên bản đồ
+          <button class="v-fold" title="Thu gọn / mở" aria-expanded="true">▾</button></div>
         <div class="v-body" id="vLegend">
           <button class="v-it" data-cat="type"><span class="v-ic moss"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l9 5v10l-9 5-9-5V7z"/><path d="M3 7l9 5 9-5M12 12v10"/></svg></span>
             <span class="v-t"><b>Phần code</b><small>class, ví dụ ScoreManager</small></span><span class="v-go">Sáng lên</span></button>
@@ -75,6 +76,49 @@
     </div>
     <!-- whole-project view -->
     <div id="sideOverview">
+      <!-- block look (17/12, user chose "kiểu B"): view tiles, a bag of kinds, a folder bar, tool buttons; same opt as below -->
+      <div class="bx block-only" id="bxPanel">
+        <section class="v-sec" data-sec="view">
+          <div class="v-head teal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square" stroke-linejoin="round"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Cách xem
+            <button class="v-fold" title="Thu gọn / mở" aria-expanded="true">▾</button></div>
+          <div class="v-body">
+            <div class="bx-lb">Tô màu theo <span class="tip" title="Thư mục: mỗi thư mục lớn một màu, nhìn ra cụm theo feature. Loại: class / prefab… mỗi loại một màu.">?</span></div>
+            <div class="bx-tiles" data-opt="colorBy">
+              <button class="bx-tile" data-v="group"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square" stroke-linejoin="round"><path d="M3 6h6l2 2h10v11H3z"/></svg><span>Thư mục</span></button>
+              <button class="bx-tile" data-v="kind"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square" stroke-linejoin="round"><path d="M12 3l9 9-9 9-9-9z"/></svg><span>Loại</span></button>
+            </div>
+            <div class="bx-lb">Dây nối <span class="tip" title="Khi bấm chấm: chỉ hiện dây của chấm đang trỏ / đang chọn (gọn). Luôn hiện: vẽ mọi dây.">?</span></div>
+            <div class="bx-tiles" data-opt="edges">
+              <button class="bx-tile" data-v="focus"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square" stroke-linejoin="round"><path d="M9 11V4h3v7M12 9h3v4M15 11h3v5l-3 5H9l-4-6 2-2 2 2"/></svg><span>Khi bấm chấm</span></button>
+              <button class="bx-tile" data-v="all"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square" stroke-linejoin="round"><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="12" cy="18" r="2"/><path d="M7 7l4 9M17 7l-4 9M7 6h10"/></svg><span>Luôn hiện</span></button>
+            </div>
+          </div>
+        </section>
+        <section class="v-sec" data-sec="kinds">
+          <div class="v-head moss" title="Bấm từng ô để ẩn / hiện loại đó trên bản đồ"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square" stroke-linejoin="round"><path d="M4 8h16v12H4zM9 8V5h6v3"/></svg>Túi đồ
+            <button class="v-mini" id="bxKindAll" title="Hiện lại mọi loại">Hiện hết</button>
+            <button class="v-fold" title="Thu gọn / mở" aria-expanded="true">▾</button></div>
+          <div class="v-body" id="bxKinds"></div>
+        </section>
+        <section class="v-sec" data-sec="groups">
+          <div class="v-head amber"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square" stroke-linejoin="round"><path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15"/></svg>Thư mục
+            <button class="v-mini" id="bxGrpAll" title="Hiện lại mọi thư mục">Hiện hết</button>
+            <button class="v-fold" title="Thu gọn / mở" aria-expanded="true">▾</button></div>
+          <div class="v-body" id="bxGroups"></div>
+        </section>
+        <section class="v-sec" data-sec="adv" data-default="closed">
+          <div class="v-head earth"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>Nâng cao
+            <button class="v-fold" title="Thu gọn / mở" aria-expanded="true">▾</button></div>
+          <div class="v-body">
+            <div class="bx-tools">
+              <button class="bx-tool" id="bxCurve" title="Dây cong mảnh, rê chuột lên dây để xem số chỗ dùng / dây thẳng kiểu cũ"><b><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square" stroke-linejoin="round"><path d="M4 18C8 4 16 4 20 18"/></svg></b><span>Dây cong</span></button>
+              <button class="bx-tool" id="bxUses" title="Tính cả chỗ chỉ đọc / ghi biến (nhiều dây hơn)"><b><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square" stroke-linejoin="round"><path d="M4 7h12l-3-3M20 17H8l3 3"/></svg></b><span>Tính đọc / ghi</span></button>
+              <button class="bx-tool" id="bxRelayout" title="Chạy lại cách xếp chấm (vài giây)"><b><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-3-6.2M20 4v5h-5"/></svg></b><span>Xếp lại bản đồ</span></button>
+            </div>
+          </div>
+        </section>
+      </div>
+      <div class="classic-only">
       <details class="side-sec fold" data-fold="ov-view" open>
         <summary class="side-title">Hiển thị</summary>
         <div class="field-label">Tô màu theo <span class="tip" title="Feature: mỗi thư mục một màu, nhìn ra cụm theo feature. Loại: class / interface / prefab…">?</span></div>
@@ -106,6 +150,7 @@
         <label class="check"><input type="checkbox" id="ovUses"> Tính cả đọc/ghi field</label>
         <button class="btn" id="relayoutBtn" title="Chạy lại thuật toán xếp nút (vài giây)"><i class="ic ic-refresh">↻</i> Xếp lại bố cục</button>
       </details>
+      </div>
     </div>
 
     <!-- around one node -->
@@ -284,8 +329,9 @@
           <button data-v="classic">Cổ điển (cũ)</button>
         </div>
         <label class="check" id="fxLbl" style="margin:0"><input type="checkbox" id="fxOn"> Hiệu ứng</label>
+        <label class="check" id="buddyLbl" style="margin:0" title="Mực ngủ ở một góc trống; bấm vào để hỏi chỗ nào trong app làm gì"><input type="checkbox" id="buddyOn"> Trợ lý Mực</label>
       </div>
-      <p class="muted">Khối pixel: nút ☾ / ☀ trên cùng đổi ngày / đêm. Cổ điển: giao diện trước đây, để so. Hiệu ứng chỉ có ở Khối pixel và tự tắt khi Windows bật "giảm chuyển động".</p>
+      <p class="muted">Khối pixel: nút ☾ / ☀ trên cùng đổi ngày / đêm. Cổ điển: giao diện trước đây, để so. Hiệu ứng chỉ có ở Khối pixel và tự tắt khi Windows bật "giảm chuyển động". Trợ lý Mực (chỉ ở Khối pixel): bấm vào Mực đang ngủ để hỏi chỗ nào trong app làm gì, Mực dẫn tới và bấm thử cho bạn xem.</p>
       <div id="updHelp" hidden>
         <h4>Phiên bản</h4>
         <div class="upd-help">
@@ -305,5 +351,7 @@
 <script src="app.js"></script>
 <script src="chat.js"></script>
 <script src="update.js"></script>
+<script src="assistant-kb.js"></script>
+<script src="assistant.js"></script>
 </body>
 </html>

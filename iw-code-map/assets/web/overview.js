@@ -515,17 +515,120 @@ function createOverview(deps) {
     for (const [sel, val] of [["#colorSeg", opt.colorBy], ["#edgeSeg", opt.edges], ["#edgeStyleSeg", opt.edgeStyle]])
       document.querySelectorAll(`${sel} button`).forEach((b) => b.classList.toggle("on", b.dataset.v === val));
     document.getElementById("ovUses").checked = opt.uses;
+    buildBlock(counts, gcounts);
+  }
+
+  /* ---------- block look left panel ("kiểu B", 17/12): view tiles, a bag of kinds, a folder bar, tool buttons ---------- */
+  // pixel icons, 16 × 16, our own drawings; colours follow the block look's kind colours (code green, data gold, Unity purple)
+  const PX16 = (d) => `<svg viewBox="0 0 16 16" shape-rendering="crispEdges">${d}</svg>`;
+  const KIND_ICON = {
+    class: PX16('<path fill="#1e1e1e" d="M1 3h14v12H1z"/><path fill="#3f9a3a" d="M2 5h12v9H2z"/><path fill="#6dbb44" d="M2 4h12v1H2z"/><path fill="#2f7a2c" d="M11 5h3v9h-3z"/>'),
+    interface: PX16('<path fill="#1e1e1e" d="M2 2h12v12H2z"/><path fill="#6dbb44" d="M3 3h10v10H3z"/><path fill="#1e1e1e" d="M6 6h4v4H6z"/>'),
+    struct: PX16('<path fill="#1e1e1e" d="M1 3h14v10H1z"/><path fill="#5fa83a" d="M2 4h6v4H2zM9 4h5v4H9zM2 9h3v3H2zM6 9h8v3H6z"/>'),
+    enum: PX16('<path fill="#1e1e1e" d="M2 2h12v12H2z"/><path fill="#f2b632" d="M3 3h10v10H3z"/><path fill="#1e1e1e" d="M5 5h6v1H5zM5 8h6v1H5zM5 11h4v1H5z"/>'),
+    delegate: PX16('<path fill="#1e1e1e" d="M1 6h8V2l6 6-6 6v-4H1z"/><path fill="#c4bfb2" d="M2 7h8V5l3 3-3 3V9H2z"/>'),
+    prefab: PX16('<path fill="#1e1e1e" d="M1 4h14v10H1z"/><path fill="#8a4cc6" d="M2 5h12v8H2z"/><path fill="#b48ae0" d="M2 5h12v2H2z"/><path fill="#1e1e1e" d="M7 5h2v8H7z"/><path fill="#f2b632" d="M7 7h2v2H7z"/>'),
+    scene: PX16('<path fill="#1e1e1e" d="M1 2h14v12H1z"/><path fill="#8ccbf2" d="M2 3h12v6H2z"/><path fill="#8a4cc6" d="M2 9l4-4 3 3 2-2 3 3v4H2z"/><path fill="#ffe08a" d="M11 4h2v2h-2z"/>'),
+    asset: PX16('<path fill="#1e1e1e" d="M4 2h8l3 4-7 9-7-9z"/><path fill="#b77cf0" d="M5 3h6l2 3-5 7-5-7z"/><path fill="#e2c8ff" d="M5 3h3v3H3z"/>'),
+    controller: PX16('<path fill="#1e1e1e" d="M6 1h4v2h2l1 1v2h2v4h-2v2l-1 1h-2v2H6v-2H4l-1-1v-2H1V6h2V4l1-1h2z"/><path fill="#8a4cc6" d="M7 2h2v2h2v2h2v4h-2v2H9v2H7v-2H5v-2H3V6h2V4h2z"/><path fill="#1e1e1e" d="M7 7h2v2H7z"/>'),
+    anim: PX16('<path fill="#1e1e1e" d="M1 3h14v10H1z"/><path fill="#8a4cc6" d="M4 4h8v8H4z"/><path fill="#f4f1e8" d="M2 4h1v1H2zM2 7h1v1H2zM2 10h1v1H2zM13 4h1v1h-1zM13 7h1v1h-1zM13 10h1v1h-1z"/><path fill="#f2b632" d="M7 6l3 2-3 2z"/>'),
+  };
+  const CODE_KINDS = new Set(["class", "interface", "struct", "enum", "delegate"]);
+  const SVG = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square" stroke-linejoin="round">${d}</svg>`;
+  const TOOL_CURVE = SVG('<path d="M4 18C8 4 16 4 20 18"/>'), TOOL_LINE = SVG('<path d="M4 18L20 6"/>');
+  const BAG_SHOWN = 8;           // folder tags shown before "+ N thư mục"
+  let bagMore = false, kindAt = null, grpAt = null;
+  const short = (n) => (n >= 1000 ? (Math.round(n / 100) / 10).toLocaleString("vi-VN") + "k" : String(n));
+  function grpLabel(key) {       // a folder tag: last folder only ("X · khác" = the smaller folders of X)
+    if (key === "Khác") return "Còn lại";
+    const k = groupName(key);
+    if (k.endsWith("/…")) return k.slice(0, -2).split("/").pop() + " · khác";
+    return k.split("/").pop();
+  }
+  function kindBar(counts) {
+    const k = kindAt;
+    return k ? `<b>${esc(KIND_LABEL[k])}</b><span>${(counts[k] || 0).toLocaleString("vi-VN")} · ${opt.hiddenKinds.has(k) ? "đang ẩn" : "đang hiện"}</span>`
+      : `<span class="bx-hint">Rê chuột vào ô để xem tên · bấm để ẩn / hiện</span>`;
+  }
+  function grpBar(gcounts) {
+    const i = grpAt;
+    if (i == null || !data.groups[i]) return `<span class="bx-hint">Khối càng dài = thư mục càng nhiều code · bấm để ẩn / hiện</span>`;
+    return `<i class="bx-sq" style="background:${groupColors[i]}"></i><b title="${esc(data.groups[i].key)}">${esc(grpLabel(data.groups[i].key))}</b>`
+      + `<span>${(gcounts[i] || 0).toLocaleString("vi-VN")}</span><button class="bx-only" data-only="${i}" title="Ẩn mọi thư mục khác">Chỉ hiện</button>`;
+  }
+  function buildBlock(counts, gcounts) {
+    const kb = document.getElementById("bxKinds"), gb = document.getElementById("bxGroups");
+    if (!kb || !gb) return;
+    const slot = (k) => `<button class="bx-slot${opt.hiddenKinds.has(k) ? " off" : ""}" data-k="${k}" aria-label="${esc(KIND_LABEL[k])}">`
+      + `${KIND_ICON[k] || ""}<small>${short(counts[k])}</small></button>`;
+    const present = KINDS.filter((k) => counts[k]);
+    const row = (ks) => ks.length ? `<div class="bx-inv">${ks.map(slot).join("")}${"<i></i>".repeat((5 - ks.length % 5) % 5)}</div>` : "";
+    kb.innerHTML = `<div class="bx-row">Code</div>${row(present.filter((k) => CODE_KINDS.has(k)))}`
+      + `<div class="bx-row">Unity</div>${row(present.filter((k) => !CODE_KINDS.has(k)))}`
+      + `<div class="bx-name" id="bxKindName">${kindBar(counts)}</div>`
+      + `<button class="bx-switch${opt.hideEditor ? " on" : ""}" id="bxEditor" role="switch" aria-checked="${opt.hideEditor}"><i></i>Ẩn code chỉ dùng trong Editor</button>`;
+    kb.querySelectorAll("[data-k]").forEach((b) => {
+      b.onclick = () => { const k = b.dataset.k; opt.hiddenKinds.has(k) ? opt.hiddenKinds.delete(k) : opt.hiddenKinds.add(k); kindAt = k; changed(); };
+      b.onmouseenter = b.onfocus = () => { kindAt = b.dataset.k; document.getElementById("bxKindName").innerHTML = kindBar(counts); };
+    });
+    document.getElementById("bxEditor").onclick = () => { opt.hideEditor = !opt.hideEditor; changed(); };
+    // the folder bar: one block per folder, as long as its share of the map (at least a sliver)
+    const total = data.groups.reduce((a, g, i) => a + (gcounts[i] || 0), 0) || 1;
+    const order = data.groups.map((g, i) => i).filter((i) => gcounts[i]);
+    const tags = bagMore ? order : order.slice(0, BAG_SHOWN);
+    gb.innerHTML = `<div class="bx-bar">${order.map((i) => `<span class="${opt.hiddenGroups.has(i) ? "off" : ""}" data-g="${i}" `
+        + `style="flex:${Math.max(gcounts[i] / total, 0.006)};background:${groupColors[i]}"></span>`).join("")}</div>`
+      + `<div class="bx-name" id="bxGrpName">${grpBar(gcounts)}</div>`
+      + `<div class="bx-tags">${tags.map((i) => `<button class="bx-tag${opt.hiddenGroups.has(i) ? " off" : ""}" data-g="${i}" title="${esc(data.groups[i].key)}">`
+        + `<i class="bx-sq" style="background:${groupColors[i]}"></i><span>${esc(grpLabel(data.groups[i].key))}</span><em>${short(gcounts[i])}</em></button>`).join("")}</div>`
+      + (order.length > BAG_SHOWN ? `<button class="bx-more" id="bxMore">${bagMore ? "Thu gọn ▴" : `+ ${order.length - BAG_SHOWN} thư mục nữa ▾`}</button>` : "");
+    gb.querySelectorAll("[data-g]").forEach((el) => {
+      el.onclick = () => { const i = +el.dataset.g; opt.hiddenGroups.has(i) ? opt.hiddenGroups.delete(i) : opt.hiddenGroups.add(i); grpAt = i; changed(); };
+      el.onmouseenter = () => { grpAt = +el.dataset.g; document.getElementById("bxGrpName").innerHTML = grpBar(gcounts); gb.querySelectorAll(".bx-bar span").forEach((s) => s.classList.toggle("hl", +s.dataset.g === grpAt)); };
+    });
+    gb.querySelector("#bxGrpName").onclick = (e) => {
+      const b = e.target.closest("[data-only]");
+      if (!b) return;
+      const i = +b.dataset.only;
+      opt.hiddenGroups = new Set(data.groups.map((_, j) => j).filter((j) => j !== i));
+      changed();
+    };
+    const more = document.getElementById("bxMore");
+    if (more) more.onclick = () => { bagMore = !bagMore; buildBlock(counts, gcounts); };
+    syncBlockControls();
+  }
+  function syncBlockControls() {    // tiles and tools show the saved options (also before the map has loaded)
+    document.querySelectorAll("#bxPanel .bx-tiles").forEach((t) => {
+      const val = opt[t.dataset.opt];
+      t.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.v === val));
+    });
+    const curve = opt.edgeStyle === "curve";
+    document.querySelector("#bxCurve b").innerHTML = curve ? TOOL_CURVE : TOOL_LINE;
+    document.querySelector("#bxCurve span").textContent = curve ? "Dây cong" : "Dây thẳng";
+    document.getElementById("bxUses").classList.toggle("on", opt.uses);
   }
   document.querySelectorAll("#colorSeg button").forEach((b) => b.addEventListener("click", () => { opt.colorBy = b.dataset.v; changed(); }));
   document.querySelectorAll("#edgeSeg button").forEach((b) => b.addEventListener("click", () => { opt.edges = b.dataset.v; changed(); }));
   document.querySelectorAll("#edgeStyleSeg button").forEach((b) => b.addEventListener("click", () => { opt.edgeStyle = b.dataset.v; changed(); renderer?.refresh(); })); // full refresh: edges switch WebGL program
   document.getElementById("ovUses").addEventListener("change", (e) => { opt.uses = e.target.checked; changed(); });
   document.getElementById("grpAll").addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); opt.hiddenGroups.clear(); changed(); });
-  document.getElementById("relayoutBtn").addEventListener("click", () => {
+  function relayoutFresh() {
     const pos = seedPositions();
     graph.forEachNode((k) => graph.mergeNodeAttributes(k, { x: pos[k][0], y: pos[k][1] }));
     relayout();
-  });
+  }
+  document.getElementById("relayoutBtn").addEventListener("click", relayoutFresh);
+  // block look panel: the same options
+  document.querySelectorAll("#bxPanel .bx-tiles button").forEach((b) => b.addEventListener("click", () => {
+    opt[b.closest(".bx-tiles").dataset.opt] = b.dataset.v; changed();
+  }));
+  const stop = (f) => (e) => { e.stopPropagation(); f(); };      // buttons in a card's title bar: not a fold click
+  document.getElementById("bxKindAll").addEventListener("click", stop(() => { opt.hiddenKinds.clear(); changed(); }));
+  document.getElementById("bxGrpAll").addEventListener("click", stop(() => { opt.hiddenGroups.clear(); changed(); }));
+  document.getElementById("bxCurve").addEventListener("click", () => { opt.edgeStyle = opt.edgeStyle === "curve" ? "straight" : "curve"; changed(); renderer?.refresh(); });
+  document.getElementById("bxUses").addEventListener("click", () => { opt.uses = !opt.uses; changed(); });
+  document.getElementById("bxRelayout").addEventListener("click", () => { if (graph) relayoutFresh(); });
+  syncBlockControls();
 
   return {
     init,

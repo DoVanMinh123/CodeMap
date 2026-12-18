@@ -23,6 +23,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -422,6 +423,113 @@ class ChatRun:
         finally:
             self._timer.cancel()
             self.kill()
+
+
+# ---------- Mực (the page's helper): which app feature does a question mean? ----------
+ASSIST_SECONDS = 38          # one try at most (Claude haiku: a few seconds; Codex: ~20 s)
+ASSIST_DEADLINE = 40         # all tries together; the page gives up at 45 s
+_ASSIST_SLOTS = threading.BoundedSemaphore(2)   # at most two at once (Esc on the page does not stop a running one)
+
+
+def assist(req: dict) -> tuple[dict, int]:
+    """The helper on the page could not match a question to a feature by itself: ask the machine's AI to pick one.
+    Sends only the question and the list of the app's features (no code, no map). Engine = the one the chat uses
+    (falls back to the other); no tools, no MCP, a neutral temp folder. -> ({id|null, code: bool, engine}, 200)."""
+    q = str(req.get("q") or "").strip()[:300]
+    items = req.get("items")
+    if not q or not isinstance(items, list):
+        return {"error": "thiếu câu hỏi"}, 400
+    rows, ids = [], set()
+    for it in items[:200]:
+        if isinstance(it, list) and len(it) >= 2 and all(isinstance(x, str) for x in it[:3]):
+            ids.add(it[0][:40])
+            rows.append(f"{it[0][:40]} | {it[1][:80]}" + (f" | {it[2][:300]}" if len(it) > 2 else ""))
+    if not rows:
+        return {"error": "thiếu danh sách chức năng"}, 400
+    prompt = (
+        "Bạn là bộ chọn chức năng cho trợ lý của app CodeMap (app xem bản đồ code của project Unity: chấm = class / "
+        "prefab, dây = ai dùng ai, có tab Hỏi AI để hỏi về code). Người dùng hỏi trợ lý:\n"
+        f"«{q}»\n\nCác chức năng của app (id | tên | vài cách hỏi — việc nó làm):\n" + "\n".join(rows) + "\n\n"
+        "Hiểu ý chính của câu hỏi (người dùng có thể gõ sai chính tả, câu dài), rồi chọn MỘT id có việc làm giải quyết "
+        "đúng điều đó. Chỉ chọn id giới thiệu app khi người dùng hỏi app là gì / dùng để làm gì. Nếu câu hỏi là về NỘI "
+        "DUNG code của project (một hàm / class làm gì, lỗi, logic, vì sao chạy sai) chứ không phải cách dùng app thì "
+        "code=true. Không chức năng nào giải quyết được thì id=null (đừng đoán bừa). Không giải thích. Chỉ trả về đúng "
+        "một dòng JSON dạng "
+        '{"id": "<id hoặc null>", "code": true hoặc false}'
+    )
+    engine = req.get("engine") if req.get("engine") in ENGINES else "claude"
+    if not _ASSIST_SLOTS.acquire(blocking=False):
+        return {"error": "Đang có câu khác chờ AI, thử lại sau ít giây."}, 429
+    try:
+        return _assist_pick(prompt, ids, engine)
+    finally:
+        _ASSIST_SLOTS.release()
+
+
+def _assist_pick(prompt: str, ids: set, engine: str) -> tuple[dict, int]:
+    end = time.time() + ASSIST_DEADLINE
+    for eng in [engine] + [e for e in ENGINES if e != engine]:
+        text = _assist_run(eng, prompt, end)
+        if text is None:
+            continue
+        m = re.search(r"\{[^{}]*\}", text)
+        try:
+            o = json.loads(m.group(0)) if m else {}
+        except ValueError:
+            o = {}
+        pid = o.get("id") if isinstance(o.get("id"), str) and o.get("id") in ids else None
+        return {"id": pid, "code": bool(o.get("code")), "engine": eng}, 200
+    return {"error": "Không có Claude Code / Codex nào trên máy trả lời được."}, 503
+
+
+def _assist_run(engine: str, prompt: str, end: float) -> str | None:
+    """One short AI call without tools, before `end` (time.time()); the answer text, or None (not installed,
+    failed, too slow)."""
+    exe = codex_path() if engine == "codex" else claude_path()
+    if not exe:
+        return None
+    workdir = Path(tempfile.gettempdir()) / "codemap-assist"
+    workdir.mkdir(parents=True, exist_ok=True)
+    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    if engine == "codex":
+        tries = [[exe, "exec", "--json", "--skip-git-repo-check", "-c", 'approval_policy="never"', "-c",
+                  'sandbox_mode="read-only"', "-c", "notify=[]", "-c", "mcp_servers={}", "-"]]
+        env = dict(os.environ)
+    else:
+        base = [exe, "-p", "--output-format", "json", "--tools", "", "--strict-mcp-config", "--setting-sources", "user",
+                "--permission-mode", "dontAsk"]
+        tries = [base + ["--model", "haiku"], base]   # a small fast model; the machine's default if that is refused
+        env = {k: v for k, v in os.environ.items() if k not in DROP_ENV}
+    for cmd in tries:
+        left = min(ASSIST_SECONDS, end - time.time())
+        if left < 3:
+            return None
+        try:
+            r = subprocess.run(cmd, cwd=str(workdir), env=env, input=prompt.encode("utf-8"), capture_output=True,
+                               timeout=left, creationflags=flags)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        out = r.stdout.decode("utf-8", "replace")
+        if engine == "codex":
+            texts = []
+            for raw in out.splitlines():
+                try:
+                    o = json.loads(raw)
+                except ValueError:
+                    continue
+                it = o.get("item") or {}
+                if o.get("type") == "item.completed" and it.get("type") == "agent_message" and it.get("text"):
+                    texts.append(it["text"])
+            if texts:
+                return "\n".join(texts)
+            continue
+        try:
+            o = json.loads(out)
+        except ValueError:
+            continue
+        if not o.get("is_error") and o.get("result"):
+            return str(o["result"])
+    return None
 
 
 def _short_cmd(cmd: str) -> str:

@@ -1013,11 +1013,25 @@ syncLook();
 /* ---------- block look left panel: guide steps + colour legend (hover = that kind lights up on the map) ---------- */
 (function setupGuide() {
   const g = $("#vGuide");
-  if (localStorage.getItem("cm.guide") === "closed") g.classList.add("closed");
-  $("#vGuideFold").addEventListener("click", (e) => {
-    e.stopPropagation();
-    g.classList.toggle("closed");
-    localStorage.setItem("cm.guide", g.classList.contains("closed") ? "closed" : "open");
+  // each card folds on its own (its ▾ button or a click on its title bar); remembered per card in cm.guide.<sec>
+  // (before 18/12 one ▾ on the first card folded the second card: cm.guide = "closed" meant the legend)
+  if (localStorage.getItem("cm.guide") === "closed" && localStorage.getItem("cm.guide.legend") === null) localStorage.setItem("cm.guide.legend", "closed");
+  localStorage.removeItem("cm.guide");
+  document.querySelectorAll(".v-sec[data-sec]").forEach((sec) => {   // the guide cards and the block look's option cards
+    const key = "cm.guide." + sec.dataset.sec, btn = sec.querySelector(".v-fold");
+    const set = (closed) => {
+      sec.classList.toggle("closed", closed);
+      btn.setAttribute("aria-expanded", String(!closed));
+      btn.title = closed ? "Mở ra" : "Thu gọn";
+    };
+    set((localStorage.getItem(key) || sec.dataset.default) === "closed");
+    sec.querySelector(".v-head").addEventListener("click", (e) => {
+      if (e.target.closest("button:not(.v-fold), .tip")) return;     // "Hiện hết" etc. in the title bar
+      const closed = !sec.classList.contains("closed");
+      set(closed);
+      localStorage.setItem(key, closed ? "closed" : "open");
+      if (window.cmFx?.enabled()) window.cmFx.roll(sec, closed);     // block look: rolls up / unrolls like old paper
+    });
   });
   g.querySelectorAll("[data-step]").forEach((b) => b.addEventListener("click", () => {
     if (b.dataset.step === "search") $("#q").focus();

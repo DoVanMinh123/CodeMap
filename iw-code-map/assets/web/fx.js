@@ -10,6 +10,7 @@
    cmFx.ambient(el) → {remove}        drifting block clouds (day) / twinkling stars (night) over el
    cmFx.sparkle(el)                   a short burst of sparkles around an element
    cmFx.swapTheme(apply, btn, toDark)
+   cmFx.roll(card, closing)           a left-panel card rolling up into a paper tube / unrolling (its ▾)
    (always) the sky behind the header and life behind the map: scenery() at the end of this file
    cmFx.enabled(), cmFx.setEnabled(on) */
 
@@ -618,6 +619,112 @@ function scenery() {
   update();
 }
 
+/* A left-panel card folding like an old paper scroll (its ▾, "mẫu 4" 18/12): the body rolls up from its bottom edge
+   into a solid paper tube that climbs to the title bar — the writing rolls inside, so the tube shows the plain back of
+   the paper, lit round its curve (bands of the card's own colour), with a soft shadow on the sheet just above it. The
+   tube grows with the paper wound into it. Folded, the tube stays under the title bar; opening unrolls it down.
+   The caller has already set .closed; .rolling keeps the body shown meanwhile, .tubed while it rests folded.
+   A second click mid-roll turns the roll round from where it is. */
+const TUBE_BANDS = 10;
+function tubeOf(sec) {
+  if (!sec._tube) {
+    const tube = document.createElement("div"), cast = document.createElement("div");
+    tube.className = "fx-tube";
+    cast.className = "fx-tube-cast";
+    cast.innerHTML = "<i></i><i></i><i></i>";
+    const bands = [];
+    for (let j = 0; j < TUBE_BANDS; j++) { const b = document.createElement("i"); tube.appendChild(b); bands.push(b); }
+    const shine = document.createElement("i");
+    shine.className = "shine";
+    tube.appendChild(shine);
+    sec.append(cast, tube);
+    sec._tube = { tube, cast, bands, shine };
+  }
+  return sec._tube;
+}
+// the size of the card's body at rest (open), measured with every inline style taken off
+function bodyHeight(sec, body) {
+  const was = sec.classList.contains("rolling");
+  sec.classList.add("rolling");
+  body.style.height = body.style.paddingTop = body.style.paddingBottom = body.style.overflow = body.style.boxSizing = "";
+  const H = body.getBoundingClientRect().height;
+  if (!was) sec.classList.remove("rolling");
+  return H;
+}
+function drawTube(sec, body, H, at) {
+  const t = tubeOf(sec);
+  const R = Math.sqrt(16 + 1.4 * at * H / Math.PI) * clamp(at * 7);   // paper wound in so far → the tube's radius
+  const F = H * (1 - at);                                               // flat paper still showing
+  const pad = sec._pad ?? (sec._pad = parseFloat(getComputedStyle(body).paddingTop) || 0);
+  const bodyH = Math.max(0, F + R * 1.85 - 3);
+  // the tube's bottom edge lies on the card's bottom border (3 px under the body), so the card ends in the tube
+  const top = body.offsetTop + bodyH + 3 - 2 * R;
+  body.style.boxSizing = "border-box";
+  body.style.overflow = "hidden";
+  body.style.height = bodyH.toFixed(1) + "px";
+  body.style.paddingTop = Math.min(pad, F).toFixed(1) + "px";
+  body.style.paddingBottom = "0";
+  const show = R > 0.5;
+  t.tube.style.display = t.cast.style.display = show ? "block" : "none";
+  if (!show) return;
+  const card = hex(getComputedStyle(sec).backgroundColor), D = 2 * R, inner = Math.max(0, D - 6);
+  Object.assign(t.tube.style, { top: top.toFixed(1) + "px", height: D.toFixed(1) + "px", borderRadius: R.toFixed(1) + "px", background: mixc(card, "#000000", 0.3) });
+  t.cast.style.top = (top - 7).toFixed(1) + "px";
+  t.bands.forEach((b, j) => {
+    const a0 = Math.PI * j / TUBE_BANDS, a1 = Math.PI * (j + 1) / TUBE_BANDS;
+    const y0 = inner * (1 - Math.cos(a0)) / 2, y1 = inner * (1 - Math.cos(a1)) / 2;
+    const lit = (0.45 + 0.55 * Math.sin((a0 + a1) / 2)) * (j < TUBE_BANDS / 2 ? 1 : 0.92);   // lit from the front, a little from above
+    Object.assign(b.style, { top: y0.toFixed(1) + "px", height: (y1 - y0 + 0.6).toFixed(1) + "px", background: mixc(card, "#000000", (1 - lit) * 0.55) });
+  });
+  Object.assign(t.shine.style, { top: (inner * 0.22).toFixed(1) + "px", height: Math.max(1, inner * 0.1).toFixed(1) + "px", background: mixc(card, "#ffffff", 0.6) });
+}
+function untube(sec, body) {
+  if (sec._tube) sec._tube.tube.style.display = sec._tube.cast.style.display = "none";
+  body.style.height = body.style.paddingTop = body.style.paddingBottom = body.style.overflow = body.style.boxSizing = "";
+  sec.classList.remove("tubed");
+}
+function roll(sec, closing) {
+  const body = sec.querySelector(".v-body");
+  if (!body) return;
+  const was = sec._roll;
+  if (was) cancelAnimationFrame(was.raf);
+  const H = was ? was.H : bodyHeight(sec, body);
+  sec.classList.add("rolling");
+  sec.classList.remove("tubed");
+  const from = was ? was.at : closing ? 0 : 1, to = closing ? 1 : 0;   // how far rolled up (0 open … 1 folded)
+  const ms = 900 * Math.abs(to - from) || 1, start = performance.now();
+  const state = { at: from, raf: 0, H };
+  sec._roll = state;
+  function step(now) {
+    const k = clamp((now - start) / ms);
+    state.at = from + (to - from) * (-(Math.cos(Math.PI * k) - 1) / 2);   // ease in-out (sine): even, no jerk
+    drawTube(sec, body, H, state.at);
+    if (k < 1) { state.raf = requestAnimationFrame(step); return; }
+    sec._roll = null;
+    sec.classList.remove("rolling");
+    if (closing) sec.classList.add("tubed"); else untube(sec, body);
+  }
+  drawTube(sec, body, H, from);
+  state.raf = requestAnimationFrame(step);
+}
+// folded cards at load, or after the effects / look / theme change: the resting tube (effects on) or none
+function syncTubes() {
+  for (const sec of document.querySelectorAll(".v-sec[data-sec]")) {
+    if (sec._roll) continue;
+    const body = sec.querySelector(".v-body");
+    if (!body) continue;
+    if (enabled() && sec.classList.contains("closed")) {
+      const H = bodyHeight(sec, body);
+      sec.classList.add("tubed");                 // positioned first: drawTube measures from the card
+      drawTube(sec, body, H, 1);
+    }
+    else if (sec.classList.contains("tubed")) untube(sec, body);
+  }
+}
+document.addEventListener("cm:fx", () => syncTubes());
+new MutationObserver(() => syncTubes()).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-style"] });
+reduce.addEventListener?.("change", () => syncTubes());
+
 window.cmFx = {
   enabled,
   setEnabled(on) {
@@ -625,12 +732,13 @@ window.cmFx = {
     if (!on) { actors.clear(); parts = []; for (const l of locals) l.stop(); if (g) g.clearRect(0, 0, W, H); swapping = false; kick(); }
     document.dispatchEvent(new Event("cm:fx"));
   },
-  pop, sparkle, loader, ambient, swapTheme,
+  pop, sparkle, loader, ambient, swapTheme, roll,
   // checking by eye in a hidden tab (no animation frames there): run the effects forward by `sec` seconds
   advance(sec) { for (let i = 0; i < Math.round(sec / 0.016); i++) tick(0.016, performance.now() + i * 16); },
 };
 document.dispatchEvent(new Event("cm:fx"));
 scenery();
+
 
 // a map built just before this page loaded (start screen or "Dựng lại"): blocks burst from the bottom
 if (sessionStorage.getItem("cm.fx.built")) {
