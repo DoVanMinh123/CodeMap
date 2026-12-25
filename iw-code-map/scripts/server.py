@@ -53,6 +53,7 @@ import sys
 import threading
 import time
 import webbrowser
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -599,19 +600,23 @@ class Rebuilder:
         """Only when `codemap.py build` writes the very map this server shows."""
         return (codemap.map_dir(self.project) / "map.json").resolve() == self.map_path
 
-    def changed(self) -> tuple[int, list[str]]:
-        """Code/asset files edited after the served map was built (cached CACHE_SECONDS)."""
+    def changed(self, store: Store) -> tuple[int, list[str]]:
+        """Code/asset files edited after the served map's build started (cached CACHE_SECONDS)."""
         if not self.loaded_mtime:
             return 0, []
+        try:   # build start ('generated'): a file saved while the build ran is not in the map
+            t = datetime.fromisoformat(store.meta.get("generated", "")).timestamp()
+        except ValueError:
+            t = self.loaded_mtime
         c = self._changed
-        if c is None or c[1] != self.loaded_mtime or time.time() - c[0] > self.CACHE_SECONDS:
-            n, sample = codemap.changed_since(self.project, self.loaded_mtime, limit=8)
-            self._changed = c = (time.time(), self.loaded_mtime, n, sample)
+        if c is None or c[1] != t or time.time() - c[0] > self.CACHE_SECONDS:
+            n, sample = codemap.changed_since(self.project, t, limit=8)
+            self._changed = c = (time.time(), t, n, sample)
         return c[2], c[3]
 
     def status(self, store: Store | None) -> dict:
         busy = self.state in ("building", "waiting")
-        n, sample = (0, []) if busy or store is None else self.changed()
+        n, sample = (0, []) if busy or store is None else self.changed(store)
         return {"generated": store.meta["generated"] if store else None, "changed": n, "sample": sample,
                 "canRebuild": self.can_rebuild(), "state": self.state, "msg": self.msg,
                 "step": self.step, "line": self.line, "log": self.log[-3000:] if self.state == "error" else "",
@@ -681,6 +686,14 @@ class Rebuilder:
             tail = [x for x in lines if x.strip()][-3:]
             timed_out = time.time() - self.started >= self.BUILD_SECONDS - 1
             self.state, self.msg = "error", ("quá 30 phút, đã dừng" if timed_out else " | ".join(tail) or f"mã lỗi {rc}")
+            return
+        try:
+            same = self.map_path.stat().st_mtime == self.loaded_mtime
+        except OSError:
+            same = False
+        if same:   # nothing changed since the last build: the build stopped at once, the served map is still exact
+            self._changed = None
+            self.state, self.msg = "idle", "Không có gì đổi từ lần dựng trước, bản đồ đang đúng."
             return
         self.state = "waiting"
         self._swap()
@@ -1029,11 +1042,7 @@ class Handler(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         try:
             if u.path.startswith("/api/"):
-                MAP_LOCK.acquire_read()  # a map swap waits until this request is done with map.db
-                try:
-                    return self.api(u.path[5:], q)
-                finally:
-                    MAP_LOCK.release_read()
+                return self.api(u.path[5:], q)
             return self.static(u.path)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
@@ -1041,6 +1050,8 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"error": f"{type(ex).__name__}: {ex}"}, 500)
 
     def api(self, name: str, q: dict):
+        """Calls that do not read map.db answer at once; the rest hold MAP_LOCK (map_api), so a waiting map swap
+        never holds up a status poll or a slow update check, and they never hold up a swap."""
         s = self.store
         if name == "app":
             return self.json(app_info())
@@ -1050,10 +1061,20 @@ class Handler(BaseHTTPRequestHandler):
         if ("GET", name) in self.app_api:
             body, code = self.app_api[("GET", name)](q)
             return self.json(body, code)
+        if name == "app-update":   # outside the desktop app: no updates here (not a 404 error in the console)
+            return self.json({"enabled": False, "available": False})
         if name == "chat-info":
             eng = chat.engines()
             return self.json({"available": any(e["available"] for e in eng), "engines": eng,
                               "skills": chat.skill_names()})
+        MAP_LOCK.acquire_read()  # a map swap waits until this request is done with map.db
+        try:
+            return self.map_api(name, q)
+        finally:
+            MAP_LOCK.release_read()
+
+    def map_api(self, name: str, q: dict):
+        s = self.store
         if s is None:
             return self.json({"error": "Chưa có bản đồ: mở hoặc dựng một project ở màn đầu.", "noMap": True}, 409)
         if name == "meta":
@@ -1061,7 +1082,7 @@ class Handler(BaseHTTPRequestHandler):
         if name == "overview":
             return self.send(200, s.overview(), "application/json; charset=utf-8")
         if name == "usages":
-            r = s.usages(q.get("id", ""), max(1, min(int(q.get("limit", "15") or 15), 60)), True if q.get("uses") == "1" else None)
+            r = s.usages(q.get("id", ""), _int(q.get("limit"), 15, 1, 60), True if q.get("uses") == "1" else None)
             return self.json(r) if r is not None else self.json({"error": "không thấy nút"}, 404)
         if name == "search":
             return self.json(s.search(q.get("q", ""), q.get("folder", "")))
@@ -1074,13 +1095,12 @@ class Handler(BaseHTTPRequestHandler):
             if name == "node":
                 r = s.node(nid)
             elif name == "impact":
-                d = q.get("depth", "3")
-                r = s.impact_info(nid, max(1, min(int(d) if d.isascii() and d.isdigit() else 3, 4)))
+                r = s.impact_info(nid, _int(q.get("depth"), 3, 1, 4))
             elif name == "trace":
                 r = s.trace_info(nid)
             elif name == "graph":
                 kinds = [k for k in q.get("kinds", "").split(",") if k]
-                r = s.graph(nid, int(q.get("depth", "1") or 1), q.get("dir", "both"), kinds, q.get("folder", ""),
+                r = s.graph(nid, _int(q.get("depth"), 1, 1, 9), q.get("dir", "both"), kinds, q.get("folder", ""),
                             q.get("level", "detail"))
             else:
                 line = q.get("line")
@@ -1296,6 +1316,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200, f.read_bytes(), ctype)
 
 
+def _int(v, default: int, lo: int, hi: int) -> int:
+    """A whole number from the query string, kept in [lo, hi]; default when missing or not a number."""
+    v = (v or "").strip()
+    return max(lo, min(int(v), hi)) if v.isascii() and v.isdigit() else default
+
+
 def app_info() -> dict:
     p = Handler.project
     return {"app": Handler.app_mode, "project": str(p) if p else None, "name": p.name if p else None,
@@ -1318,6 +1344,10 @@ class OwnPortServer(ThreadingHTTPServer):
     port that is already listening, so two maps share 8765 and the browser may show the other one. Without it,
     Windows refuses a listening port but still allows a restart right away (tested 09/12/2026)."""
     allow_reuse_address = os.name != "nt"
+    # the page asks for ~15 files and APIs at once on load (HTTP/1.0: one connection each); the default queue of 5
+    # made Windows refuse some of them now and then, and the page stayed on "Đang tải…" forever
+    request_queue_size = 128
+    daemon_threads = True
 
 
 def start_server(port: int, app_mode: bool = False) -> OwnPortServer | None:

@@ -19,7 +19,7 @@ python <skill>/scripts/codemap.py status --project <repo>
 ```
 
 - **Chưa có bản đồ:** chạy `doctor`, rồi nếu kết quả là SẴN SÀNG thì chạy `build`. Lần đầu build mất khoảng 45 giây với project khoảng 4 nghìn class (thêm khoảng 1 phút để build bộ đọc C#, cần mạng tải NuGet); các lần sau chỉ đọc lại assembly có file đổi (và assembly phụ thuộc nó), prefab/scene đổi: khoảng 10–25 giây. `build --full` = đọc lại toàn bộ. Báo người dùng trước vì lâu, cùng lúc nói bản đồ sẽ lưu ở đâu (dòng "Lưu bản đồ ở" của `doctor`) và cỡ khoảng 130 MB với project khoảng 4 nghìn class, để người dùng kịp bảo đổi chỗ (`home "<thư mục>"` trước `build`); không hỏi thêm câu riêng. Nếu `doctor` có dòng ✗ thì báo đúng dòng đó và cách sửa nó in ra, dừng lại.
-- **Có file sửa sau khi dựng** và câu hỏi đụng tới các file đó (hoặc người dùng vừa sửa code liên quan): dựng lại. Nếu không dựng lại thì phải nói rõ kết quả có thể cũ (kết quả các lệnh tự ghi dòng "⚠ Bản đồ cũ" khi có file sửa sau khi dựng).
+- **Có file sửa sau khi dựng** và câu hỏi đụng tới các file đó (hoặc người dùng vừa sửa code liên quan): dựng lại. Không có gì đổi thì `build` xong ngay (khoảng 1 giây, in "Không có gì đổi"); đang có một lần dựng khác cho project đó (trang web, app) thì `build` báo và dừng: chờ nó xong rồi chạy lại. Nếu không dựng lại thì phải nói rõ kết quả có thể cũ (kết quả các lệnh tự ghi dòng "⚠ Bản đồ cũ" khi có file sửa sau khi dựng).
 
 **1. Tra bản đồ**
 

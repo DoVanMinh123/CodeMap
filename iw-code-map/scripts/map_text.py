@@ -133,6 +133,32 @@ STALE_TTL = 30          # seconds a file scan is reused (one chat turn makes sev
 STALE_EXT = (".cs", ".prefab", ".unity", ".asset", ".controller", ".anim")
 
 
+def newer_files(project, t: float, exts: tuple = STALE_EXT, dirs: bool = False):
+    """Yield code / Unity files under Assets/ and Packages/ (embedded packages) changed after time t; with dirs,
+    also folders whose list of files changed after t (a file added, deleted or renamed there).
+    Skips folders Unity ignores (".name", "name~"), like the indexer does."""
+    stack = [os.path.join(project, "Assets"), os.path.join(project, "Packages")]
+    while stack:
+        try:
+            it = os.scandir(stack.pop())
+        except OSError:
+            continue
+        with it:
+            for e in it:
+                try:
+                    if e.is_dir(follow_symlinks=False):
+                        if not e.name.startswith(".") and not e.name.endswith("~"):
+                            stack.append(e.path)
+                            # os.stat, not e.stat(): on Windows the listing keeps a folder's old time after a
+                            # file inside it is deleted
+                            if dirs and os.stat(e.path).st_mtime > t:
+                                yield e.path
+                    elif e.name.endswith(exts) and e.stat().st_mtime > t:
+                        yield e.path
+                except OSError:
+                    pass
+
+
 def stale_files(store) -> list[str]:
     """Code / Unity files under Assets/ edited after the map was built (paths from the repo root)."""
     now = time.time()
@@ -143,19 +169,8 @@ def stale_files(store) -> list[str]:
         built = datetime.fromisoformat(store.meta.get("generated", "")).timestamp()
     except ValueError:
         return []
-    out = []
     project = store.root / (store.meta.get("project") or "")
-    walk = [w for top in ("Assets", "Packages") for w in os.walk(project / top)]   # Packages: embedded packages
-    for root, dirs, files in walk:
-        dirs[:] = [d for d in dirs if not d.startswith(".") and not d.endswith("~")]
-        for fn in files:
-            if fn.endswith(STALE_EXT):
-                fp = os.path.join(root, fn)
-                try:
-                    if os.path.getmtime(fp) > built:
-                        out.append(os.path.relpath(fp, store.root).replace("\\", "/"))
-                except OSError:
-                    pass
+    out = [os.path.relpath(fp, store.root).replace("\\", "/") for fp in newer_files(project, built)]
     store._stale = (now, sorted(out))
     return store._stale[1]
 

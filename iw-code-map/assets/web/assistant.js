@@ -112,7 +112,9 @@
     pending.clear();
   }
   // keys belong to Mực's box only while the focus is not in one of the page's own fields
+  let mine = null;                   // a page field Mực focused itself to show it (the search box): its keys stay Mực's
   const ownKeys = () => { const a = document.activeElement; return !a || a === document.body || a === cv || !!dlg?.contains(a); };
+  const listKeys = () => ownKeys() || (!!mine && document.activeElement === mine);   // ↑ ↓ Enter of Mực's own list
 
   /* ---------- where to sleep: a free corner, nothing under it ---------- */
   function dots() {          // screen circles of the map's dots / boxes of the focus graph's nodes
@@ -158,7 +160,8 @@
     cands.push({ x: stage.left + 12, y: bottom }, { x: stage.left + 12, y: stage.top + 8 },
       { x: stage.right - SIZE - 14, y: stage.top + 34 }, { x: stage.right - SIZE - 58, y: stage.bottom - SIZE - 34 },
       { x: stage.left + stage.width / 2 - SIZE / 2, y: bottom });
-    const block = [boxOf($(".zoom")), textRect($("#status")), boxOf($("#notice")), boxOf($("#loading")), boxOf($("#hover")), boxOf($("#updCard")), boxOf($("#results"))].filter(Boolean);
+    const block = [boxOf($(".zoom")), textRect($("#status")), boxOf($("#notice")), boxOf($("#loading")), boxOf($("#hover")), boxOf($("#updCard")), boxOf($("#results")),
+      boxOf(document.querySelector(".modal:not([hidden]) .modal-box"))].filter(Boolean);
     return best(cands, block, dots(), stage);
   }
   // the candidate with the least under it (in order of preference); .busy = what lies under the current spot
@@ -197,10 +200,10 @@
   }
 
   /* ---------- the loop: one small canvas ---------- */
-  let last = performance.now(), raf = 0;
+  let last = performance.now(), raf = 0, slow = 0;
   function frame(now) {
     raf = 0;
-    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    const dt = Math.min(0.1, (now - last) / 1000); last = now;
     if (!wanted()) { cv.hidden = true; if (run) cancel(false); closeBox(); return; }
     cv.hidden = false;
     const anim = moving() && !document.hidden;
@@ -210,9 +213,10 @@
     g.clearRect(0, 0, SIZE, SIZE);
     drawSprite(g, st);
     if (ptx) { ptx.clearRect(0, 0, 60, 60); ptx.save(); ptx.translate(-12, -6); drawSprite(ptx, { ...st, mode: st.mode === "walk" ? "idle" : st.mode, face: 1, arm: 0, wave: false }); ptx.restore(); }
-    if (anim || busy) raf = requestAnimationFrame(frame);
+    if (busy || (anim && st.mode !== "sleep")) raf = requestAnimationFrame(frame);
+    else if (anim) slow = setTimeout(() => { slow = 0; if (!raf) raf = requestAnimationFrame(frame); }, 80);   // asleep: ~12 fps
   }
-  const kick = () => { if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); } };
+  const kick = () => { if (slow) { clearTimeout(slow); slow = 0; } if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); } };
 
   /* ---------- the dialog box (game style) ---------- */
   let skip = null;
@@ -301,7 +305,7 @@
       draw(); placeBox();
       const key = (e) => {
         if (!ul.isConnected) return stopIt();                    // the box was closed meanwhile
-        if (!ownKeys() || e.isComposing) return;                 // typing in the chat box, the search box…: not ours
+        if (!listKeys() || e.isComposing) return;                // typing in the chat box, the search box…: not ours
         if (e.key === "ArrowDown" || e.key === "ArrowUp") { k = (k + (e.key === "ArrowDown" ? 1 : opts.length - 1)) % opts.length; draw(); e.preventDefault(); e.stopPropagation(); }
         else if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); fin(k); }
       };
@@ -492,14 +496,14 @@
     mark(el);
     shown = el.closest("details, .v-sec") || el;   // an opened section / card: keep the whole of it clear
     if (act === "click") el.click();
-    else if (act === "focus") el.focus();
+    else if (act === "focus") { el.focus(); mine = el; el.addEventListener("input", () => { if (mine === el) mine = null; }, { once: true }); }   // typing in it = the user's again
     else if (typeof act === "function") await act(el);
     await pause(moving() ? 420 : 120);
   }
   async function goTo(el, act) {   // into view, walk over, press
     const sc = el.closest(".side, .panel, .help-body, .modal-box, .tab-body, #start");
     const r = el.getBoundingClientRect();
-    if (sc && (r.top < 50 || r.bottom > innerHeight - 20)) el.scrollIntoView({ block: "center", behavior: moving() ? "smooth" : "auto" });
+    if (sc && (r.top < 50 || r.bottom > innerHeight - 20)) el.scrollIntoView({ block: r.height > innerHeight * 0.6 ? "start" : "center", behavior: moving() ? "smooth" : "auto" });
     await still(el); chk();
     await walkTo(standBy(el));
     await still(el, 600); chk();
@@ -542,68 +546,179 @@
   const target = (e) => (!e.el ? null : typeof e.el === "function" ? e.el() : document.querySelector(e.el));
 
   /* ---------- understanding a question ---------- */
+  // Measured on 538 real-style questions (accents / none, chat short forms, typos, English, long sentences, code
+  // names, off-topic): see the CodeMap PROGRESS notes. Words are compared WITH their accents when the user typed
+  // accents (tím ≠ tìm, sáng ≠ sang, tối ≠ tôi), loosely when they typed without; English and chat short forms are
+  // first turned into the app's words (CM_SYN in assistant-kb.js); each feature counts its best way to ask, so a
+  // feature with many ways to ask does not win by numbers.
   const norm = (s) => " " + s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d")
     .replace(/[^a-z0-9/]+/g, " ").replace(/\s+/g, " ").trim() + " ";
-  const KEYS = KB.map((e) => ({ e, keys: [...new Set([e.t, ...(e.k || [])].map((k) => norm(k)))] }));   // each way once
-  // small words that carry no meaning on their own (accents removed)
-  const STOPW = new Set("la gi nay do cua o va thi co khong ko cho de mot cac nhung voi minh ban toi em anh to the nao sao di nhe a ha vay roi duoc can muon xem".split(" "));
-  function score(q) {
-    const n = norm(q), words = new Set(n.trim().split(" "));
+  const TONES = /[\u0300\u0301\u0303\u0309\u0323]/g;                     // grave, acute, tilde, hook, dot below
+  const TONE_CH = { "\u0300": "`", "\u0301": "'", "\u0303": "~", "\u0309": "?", "\u0323": "." };
+  // a word with its marks kept (â ă ê ô ơ ư đ) and its tone moved to the end: "xoá" = "xóa", "hoà" = "hòa"
+  const canonWord = (w) => { const d = w.normalize("NFD"); return d.replace(TONES, "").normalize("NFC") + (d.match(TONES) || []).map((c) => TONE_CH[c]).join(""); };
+  const loose = (w) => w.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d");
+  function tokens(s) {           // [{ a: with marks, l: without, acc: typed with marks }]
+    const t = s.toLowerCase().normalize("NFC").replace(/[^\p{L}\p{N}/]+/gu, " ").trim();
+    return t ? t.split(" ").map((w) => { const l = loose(w); return { a: canonWord(w), l, acc: l !== w }; }) : [];
+  }
+  // small words that mean nothing on their own; judged with marks when the user typed marks, so "tối" (dark),
+  // "đỏ" (red), "thẻ" (card), "bản" (map), "chỗ", "ô" are kept
+  const STOP_LOOSE = new Set("la gi nay do cua o va thi co khong ko cho de mot cac nhung voi minh ban toi em anh to the nao sao di nhe a ha vay roi duoc can muon xem".split(" "));
+  const STOP_ACC = new Set("là gì này đó của ở và thì có không ko cho để một các những với mình bạn tôi em anh tớ thế nào sao đi nhé à hả vậy rồi được cần muốn xem".split(" ").map(canonWord));
+  const isStop = (t, acc) => (acc ? STOP_ACC.has(t.a) : STOP_LOOSE.has(t.l));
+  function near1(a, b) {         // one letter added, dropped, changed or two neighbours swapped
+    if (a === b) return true;
+    const la = a.length, lb = b.length;
+    if (Math.abs(la - lb) > 1) return false;
+    let i = 0; while (i < la && i < lb && a[i] === b[i]) i++;
+    if (la === lb) return a.slice(i + 1) === b.slice(i + 1) || (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
+    return la > lb ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1);
+  }
+  const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const SYN = (window.CM_SYN || []).flatMap(([from, to]) => from.split("|").map((f) => [f, to]))
+    .sort((a, b) => b[0].length - a[0].length)                          // longest phrase first
+    .map(([f, to]) => [new RegExp("(^|\\s)" + reEsc(f) + "(?=\\s|$)", "gu"), to]);
+  function applySyn(q, depth = 0) {         // a part already replaced is not replaced again by a shorter rule
+    q = q.toLowerCase().normalize("NFC").replace(/^\s*(mực|muc|bạn|ban)\s+(ơi|oi)[\s,!.]+(?=\S)/u, "$1 ")   // "Mực ơi, …": drop the "ơi"
+      .replace(/(nút|nut|dấu)\s*\?/gu, "$1 dấu hỏi");    // "nút ?" = the help button ("dau ?" without accents is "đâu?")
+    let s = " " + q.replace(/[^\p{L}\p{N}/]+/gu, " ") + " ";
+    const done = [];
+    for (const [re, to] of SYN) s = s.replace(re, (m, pre) => { done.push(to); return pre + "\u0001" + (done.length - 1) + "\u0002"; });
+    s = s.replace(/\u0001(\d+)\u0002/g, (m, i) => done[+i]).replace(/\s+/g, " ").trim();
+    return !done.length || depth > 2 ? s : applySyn(s, depth + 1);   // a replacement may itself have one ("display" → "hiển thị" → "hiện")
+  }
+  // the ways to ask, prepared the first time someone asks Mực (~100 ms: not while the page is loading)
+  let KEYS = null, VOCAB = null, VOCAB_L = null;
+  function ready() {
+    if (KEYS) return;
+    KEYS = KB.map((e) => {   // each way to ask once
+      const seen = new Set();
+      return { e, keys: [e.t, ...(e.k || [])].map((k) => tokens(applySyn(k))).filter((k) => { const s = k.map((t) => t.a).join(" "); if (!k.length || seen.has(s)) return false; seen.add(s); return true; }) };
+    });
+    VOCAB = new Set([...KEYS.flatMap(({ keys }) => keys.flatMap((k) => k.map((t) => t.a))), ...STOP_ACC]);
+    VOCAB_L = new Set([...VOCAB].map((w) => loose(w.replace(/[`'~?.]+$/, ""))));
+  }
+  function fixes(t) {            // what a short unknown word may have been meant as (loose forms), cached on the token
+    if (t.fx) return t.fx;
+    const l = t.l, out = new Set();
+    if (l.length >= 3 && !VOCAB.has(t.a) && !VOCAB_L.has(l)) {
+      if (/[sfrxj]$/.test(l)) out.add(l.slice(0, -1));
+      for (let i = 1; i < l.length; i++) if (l[i] === l[i - 1]) out.add(l.slice(0, i) + l.slice(i + 1));
+      if (l.length <= 4) for (let i = 0; i + 1 < l.length; i++) out.add(l.slice(0, i) + l[i + 1] + l[i] + l.slice(i + 2));
+    }
+    return (t.fx = out);
+  }
+  // how well a question word stands for a word of a way to ask: 1 same, below 1 nearly, 0 not
+  function eq(qt, kt, acc) {
+    if (qt.a === kt.a) return 1;
+    if (qt.l === kt.l) {
+      if (!qt.acc) return acc ? 0.6 : 1;                                // typed without marks
+      if (qt.a.replace(/đ/g, "d") === kt.a.replace(/đ/g, "d")) return 0.8;   // only d / đ differ
+      if (!VOCAB.has(qt.a)) return 0.6;                                 // marks making no word the app knows: a typo
+      return 0;                                                         // other marks on purpose: another word
+    }
+    if (qt.l.length >= 5 && kt.l.length >= 5 && near1(qt.l, kt.l)) return 0.7;
+    return fixes(qt).has(kt.l) ? 0.6 : 0;
+  }
+  function prep(q) {
+    const qs = applySyn(q), toks = tokens(qs), vi = toks.filter((t) => /[a-z]/.test(t.l));
+    return { qs, toks, acc: vi.length > 0 && vi.filter((t) => t.acc).length / vi.length >= 0.3 };   // typed with marks?
+  }
+  function score(q, P = prep(q)) {
+    ready();
+    const { toks, acc } = P;
     return KEYS.map(({ e, keys }) => {
-      let s = 0;
-      const cov = new Set();                                   // the question's words this feature explains
-      for (const k of keys) {
-        const kw = k.trim().split(" ");
-        if (n.includes(k)) { s += kw.length * 2 + k.length * 0.05; kw.forEach((w) => cov.add(w)); continue; }
-        // every meaningful word of a way to ask is in the question, in any order ("code này chạy khi nào")
-        const mw = kw.filter((w) => !STOPW.has(w));
-        if (mw.length >= 2 && mw.every((w) => words.has(w))) { s += mw.length * 1.5 + k.length * 0.03; mw.forEach((w) => cov.add(w)); }
+      const parts = [], cov = new Set();                                // cov: question words this feature explains
+      for (const kw of keys) {
+        const klen = kw.map((t) => t.l).join(" ").length + 2;
+        let best = 0, at = -1;                                          // the way to ask, word for word, in the question
+        for (let i = 0; i + kw.length <= toks.length; i++) {
+          let m = 1;
+          for (let j = 0; j < kw.length && m > 0; j++) m = Math.min(m, eq(toks[i + j], kw[j], acc));
+          if (m > best) { best = m; at = i; }
+        }
+        if (best > 0) { parts.push((kw.length * 2 + klen * 0.05) * best); for (let j = 0; j < kw.length; j++) cov.add(at + j); continue; }
+        // every meaningful word of it somewhere in the question, any order ("code này chạy khi nào")
+        const mw = kw.filter((t) => !isStop(t, acc));
+        if (mw.length >= 2) {
+          let m = 1; const hit = [];
+          for (const w of mw) { let b = 0, bi = -1; toks.forEach((t, i) => { const v = eq(t, w, acc); if (v > b) { b = v; bi = i; } }); m = Math.min(m, b); hit.push(bi); if (!m) break; }
+          if (m > 0) { parts.push((mw.length * 1.5 + klen * 0.03) * m); hit.forEach((i) => cov.add(i)); }
+        }
       }
+      parts.sort((a, b) => b - a);
+      const s = parts.length ? parts[0] + 1e-9 * parts.slice(1).reduce((a, b) => a + b, 0) : 0;   // best way; the rest only breaks ties
       return { e, s, cov };
     }).filter((x) => x.s > 0).sort((a, b) => b.s - a.s);
   }
+  const meaningful = (P) => P.toks.map((t, i) => [t, i]).filter(([t]) => t.l.length > 1 && !isStop(t, P.acc));
   // how much of the question the best match explains: its meaningful words covered (0..1)
-  function coverage(q, hit) {
-    const qw = norm(q).trim().split(" ").filter((w) => w.length > 1 && !STOPW.has(w));
-    if (!qw.length) return 1;
-    return qw.filter((w) => hit.cov.has(w)).length / qw.length;
+  function coverage(q, hit, P = prep(q)) {
+    const qw = meaningful(P);
+    return qw.length ? qw.filter(([, i]) => hit.cov.has(i)).length / qw.length : 1;
   }
   // words in many features ("màn hình", "bản đồ"…): no use for a guess
   const COMMON = new Set("man hinh ban do code app nut cai chon mo xem khung tab".split(" "));
   // nearly there: ways to ask with at least 2 of their meaningful words in the question (for "did you mean…")
   function partial(q) {
-    const words = new Set(norm(q).trim().split(" "));
+    ready();
+    const P = prep(q), words = new Set(P.toks.map((t) => t.l));
     return KEYS.map(({ e, keys }) => {
       let m = 0;
-      for (const k of keys) m = Math.max(m, k.trim().split(" ").filter((w) => !STOPW.has(w) && !COMMON.has(w) && w.length > 1 && words.has(w)).length);
+      for (const k of keys) m = Math.max(m, k.filter((t) => !isStop(t, P.acc) && !COMMON.has(t.l) && t.l.length > 1 && words.has(t.l)).length);
       return { e, s: m };
     }).filter((x) => x.s >= 2).sort((a, b) => b.s - a.s).slice(0, 3);
   }
   // code names: CamelCase (ScoreManager), acronym first (UIManager, IDamageable), lowerCamel, a.b, f()
   const IDENT = /(?:^|[^\w.])((?:[A-Z][a-z0-9]+(?:[A-Z][A-Za-z0-9]*)+|[A-Z]{2,}[a-z][A-Za-z0-9]*)(?:\.[A-Za-z_]\w*)*|[a-z]+[A-Z][A-Za-z0-9]*|[A-Za-z_]\w+\.[A-Za-z_]\w+(?:\.\w+)*|[A-Za-z_]\w+\(\))/g;
-  const NOT_CODE = /^(codemap|vscode|vs\.code|github|youtube|windows|unity|claude|codex|chatgpt|openai|anthropic|smartscreen|webview2?)$/i;
+  // names of products, systems and file types: never a class of the project
+  const NOT_CODE = /^(codemap(\.py)?|vscode|vs\.code|visualstudio|github|gitlab|youtube|windows|macos|ios|ipad|iphone|android|unity|claude|codex|chatgpt|openai|anthropic|smartscreen|webview2?|javascript|typescript|nodejs|node\.js|webgl|opengl|directx|powershell|playstation|xbox)$/i;
+  // capitalised words of the app's own names (Quanh một nút, Chi tiết, Toàn cảnh…): never a class name
+  const UI_WORDS = new Set(KB.flatMap((e) => [e.t, ...((e.say || "").match(/<b>[^<]+<\/b>/g) || [])]).join(" ").replace(/<\/?b>/g, " ")
+    .split(/\s+/).filter((w) => /^[A-ZÀ-Ỹ]/.test(w)).map((w) => w.replace(/[^\p{L}\p{N}_]/gu, "").toLowerCase()));
   function nameIn(q) {             // a code name in the question ("quoted" only when it looks like one), not app names
     const qm = q.match(/["“'`]([^"”'`]{2,60})["”'`]/);
-    if (qm && /^[A-Za-z_][\w.]*(\(\))?$/.test(qm[1].trim())) return qm[1].trim().replace(/\(\)$/, "");
-    for (const m of q.matchAll(IDENT)) if (!NOT_CODE.test(m[1])) return m[1].replace(/\(\)$/, "");
+    if (qm && /^[A-Za-z_][\w.]*(\(\))?$/.test(qm[1].trim()) && !NOT_CODE.test(qm[1].trim())) return qm[1].trim().replace(/\(\)$/, "").replace(/\.cs$/i, "");
+    for (const m of q.matchAll(IDENT)) if (!NOT_CODE.test(m[1])) return m[1].replace(/\(\)$/, "").replace(/\.cs$/i, "");   // "GameManager.cs" = GameManager
+    const one = q.match(/(?:^|\s)(?:class|lớp|trong|của|cua|field|hàm|ham|script|prefab|component)\s+([A-Z][A-Za-z0-9_]{2,})(?![\p{L}\p{N}_])/u);
+    if (one && !NOT_CODE.test(one[1]) && !UI_WORDS.has(one[1].toLowerCase())) return one[1];
     return null;
   }
+  // a question about what code does / why it misbehaves: for the AI, not for a walk
+  const CODE_Q = /\b((?:ham|class|script|bien|code|component|event)\b.*\blam gi|tai sao|vi sao|(?<!tra )loi|bug|crash|exception|null|sai|co van de|hoat dong the nao|chay the nao|goi o dau|duoc goi|logic|y nghia cua ham|giai thich|khong an|ko an|k an|khong chay|ko chay|khong hoat dong|ko hoat dong|khong duoc|luong|flow|why|how does|what does|toi uu|optimi[sz]e|chiu trach nhiem|xu ly|duoc cong|duoc tru|duoc ghi|duoc tinh|duoc phat|duoc load|o ham nao|ham nao|script nao|doan code|viet o dau|save game|luu game|moi frame|leak|ro ri|bo nho|hieu nang|performance|dung chuan|chuan unity|tom tat project|tom tat code|khi nao .*\b(hien|chay|goi)|khong (nhay|load|luu|di chuyen|phat)|commit|blame|so voi main|so voi nhanh|chua commit|review thay doi|review code|diff|code nao chay|viet lai|refactor|cho gon|tinh the nao|tinh nhu the nao)\b/;
+  // about the user's own change or rewriting code: always the AI's job (Mực only shows places in the app)
+  const CODE_ALWAYS = /\b(chua commit|review thay doi|thay doi chua commit|viet lai|refactor)\b/;
   function understand(q) {
-    const n = norm(q), name = nameIn(q), hits = score(q);
-    const exact = KEYS.find(({ keys }) => keys.includes(n));     // the whole question is one known way to ask
+    ready();
+    const P = prep(q), n = norm(P.qs), name = nameIn(q), hits = score(q, P);
+    // the whole question is one known way to ask
+    const exact = P.toks.length ? KEYS.find(({ keys }) => keys.some((k) => k.length === P.toks.length && k.every((t, i) => eq(P.toks[i], t, P.acc) === 1))) : null;
     if (exact && !name) return { kind: "app", e: exact.e };
-    // a feature of the picked node ("ai dùng class Player", "rủi ro khi sửa Player"): find the name first, then show it
-    if (name && hits.length && hits[0].s >= 4 && hits[0].e.sel) return { kind: "searchThen", name, e: hits[0].e };
-    const codeWords = /\b(lam gi|tai sao|vi sao|loi|bug|crash|exception|null|sai|co van de|hoat dong the nao|chay the nao|goi o dau|duoc goi|logic|y nghia cua ham|giai thich ham|giai thich class)\b/.test(n);
-    // "tìm X" / "X ở đâu" with a code name: type it in the search box for them
-    if (name && /\b(tim|o dau|nam dau|mo|kiem|nhay toi|di toi|xem)\b/.test(n) && !/\b(lam gi|tai sao|vi sao|loi|bug)\b/.test(n)) return { kind: "search", name };
-    if (name && (codeWords || !hits.length || hits[0].s < 6)) return { kind: "code" };
+    const codeWords = CODE_Q.test(n.replace(/ (dung )?de lam gi /g, " ")) || (!!name && /\b(lam gi|lam j|do what)\b/.test(n));
+    if (CODE_ALWAYS.test(n)) return { kind: "code" };
+    if (name) {
+      // a feature of the picked node wins over any other feature ("ai dùng X", "sửa X có an toàn không")
+      const sel = hits.find((h) => (h.e.sel || h.e.named) && h.s >= 3);
+      if (sel && !(codeWords && sel.s < 6)) return { kind: "searchThen", name, e: sel.e };
+      // "tìm X", "X ở đâu", "mở X": type it in the search box for them
+      if (/\b(tim|o dau|nam dau|nam o|file nao|mo|kiem|nhay toi|di toi|xem|find|search|where|open|locate|go to)\b/.test(n) && !/\b(lam gi|tai sao|vi sao|loi|bug|why|what does)\b/.test(n)) return { kind: "search", name };
+      if (codeWords) return { kind: "code" };
+      if (hits.length && hits[0].s >= 8) return { kind: "app", e: hits[0].e };
+      const rest = meaningful(P).filter(([t]) => !name.toLowerCase().includes(t.l)).length;
+      return rest <= 2 ? { kind: "search", name } : { kind: "code" };     // little more than a name: find it
+    }
     if (!hits.length) return codeWords ? { kind: "code" } : { kind: "unknown" };
+    const view = { overview: "mode:overview", focus: "mode:focus" }[hits[0].e.id];
+    if (view) {
+      const ctl = hits.find((h) => (h.e.need || []).includes(view) && h.s >= hits[0].s * 0.6);
+      if (ctl) { hits.splice(hits.indexOf(ctl), 1); hits.unshift(ctl); }
+    }
+    if (codeWords && hits[0].s < 6 && coverage(q, hits[0], P) <= 0.5) return { kind: "code" };
     if (hits[0].s < 2.2) return { kind: "unknown", hits };
-    // a long question where the best match explains only a small part of it ("… thêm file mới trên GitHub thì cập
-    // nhật sao"): not sure enough to walk off — ask the AI to confirm, show the guesses if it cannot
-    const qlen = norm(q).trim().split(" ").filter((w) => w.length > 1 && !STOPW.has(w)).length;
-    if (qlen >= 6 && coverage(q, hits[0]) < 0.4 && hits[0].s < 8) return { kind: "unknown", hits, weak: true };
+    // a long question where the best match explains little of it: not sure enough to walk off, offer the best
+    // 2–3 places (the AI is still one click away there)
+    if (meaningful(P).length >= 6 && coverage(q, hits[0], P) < 0.4 && hits[0].s < 8) return { kind: "choose", hits: hits.slice(0, 3), weak: true };
     if (hits[1] && hits[1].s > hits[0].s - 0.6 && hits[1].e.id !== hits[0].e.id) return { kind: "choose", hits: hits.slice(0, 3) };
     return { kind: "app", e: hits[0].e };
   }
@@ -633,8 +748,10 @@
 
   /* ---------- a conversation ---------- */
   const HELLO = ["Chào bạn! Mình là <b>Mực</b>. Bạn cần mình giúp gì nào?", "Ơ, có mình đây! Bạn đang tìm gì thế?", "Mực đây! Hôm nay bạn muốn xem chỗ nào trong app?"];
+  let again = false;                // clicked again while saying bye / walking home
   async function start() {
-    if (run || !wanted()) return;
+    if (!wanted()) return;
+    if (run) { if (run.ending) again = true; return; }
     const me = run = { stop: false, ending: false, byeTalk: false };
     busy = true;
     cv.classList.add("busy");
@@ -650,6 +767,7 @@
       me.ending = true;
       await goHome(me.byeTalk);
       if (run === me) run = null;
+      if (again) { again = false; start(); }
     }
   }
   async function ask(hello) {
@@ -669,17 +787,7 @@
         if (id !== "__ai") return guide(BY[id], "Được, đi nào!");
       }
     }
-    if (r.kind === "unknown") {
-      st.mode = "think"; kick();
-      await say("Hmm… để mình nghĩ một chút…");
-      const slow = setTimeout(() => { if (dlg && run && !run.stop) dlg.querySelector(".bd-tx").innerHTML = "Câu này hơi khó, mình đang nhờ bạn AI của máy đoán giúp. Chờ mình xíu nha…"; }, 7000);
-      const ai = await askAI(q);
-      clearTimeout(slow);
-      chk();
-      st.mode = "idle";
-      if (ai && ai.id && BY[ai.id]) r = { kind: "app", e: BY[ai.id] };
-      else if (ai && ai.code) r = { kind: "code" };
-    }
+    if (r.kind === "unknown") r = await think(q, r);
     if (r.kind === "search") return searchFor(r.name);
     if (r.kind === "searchThen") {
       if (!(await searchFor(r.name, true))) return;
@@ -687,9 +795,18 @@
     }
     if (r.kind === "code") return toChat(q);
     if (r.kind === "choose") {
-      await say("Ý bạn là chỗ nào trong mấy chỗ này?");
-      const id = await choose([...r.hits.map((h) => [h.e.id, h.e.t]), ["__no", "Không phải, để mình hỏi lại"]]);
+      // a long question only partly matched (weak): its best places, and the AI one click away
+      await say(r.weak ? "Câu này dài, mình đoán bạn cần một trong mấy chỗ này?" : "Ý bạn là chỗ nào trong mấy chỗ này?");
+      const extra = r.weak ? [["__ai", "Không phải, nghĩ kỹ hơn giúp mình"], ["__chat", "Hỏi bạn AI ở tab Hỏi AI"]] : [];
+      const id = await choose([...r.hits.map((h) => [h.e.id, h.e.t]), ...extra, ["__no", "Không phải, để mình hỏi lại"]]);
       if (id === "__no") return ask("Bạn hỏi lại giúp mình theo cách khác nhé?");
+      if (id === "__chat") return toChat(q);
+      if (id === "__ai") {
+        const a = await think(q, { kind: "unknown", hits: [] });
+        if (a.kind === "app") return guide(a.e, "À, ra là chỗ này! Đi nào!");
+        if (a.kind === "code") return toChat(q);
+        return ask("Mình vẫn chưa đoán ra. Bạn hỏi lại theo cách khác giúp mình nhé?");
+      }
       return guide(BY[id], "Được, đi nào!");
     }
     if (r.kind === "unknown") {
@@ -702,6 +819,19 @@
     }
     return guide(r.e, intro(q));
   }
+  // the machine's AI picks the feature (or says it is about code); r unchanged when it cannot
+  async function think(q, r) {
+    st.mode = "think"; kick();
+    await say("Hmm… để mình nghĩ một chút…");
+    const slowMsg = setTimeout(() => { if (dlg && run && !run.stop) dlg.querySelector(".bd-tx").innerHTML = "Câu này hơi khó, mình đang nhờ bạn AI của máy đoán giúp. Chờ mình xíu nha…"; }, 7000);
+    const ai = await askAI(q);
+    clearTimeout(slowMsg);
+    chk();
+    st.mode = "idle";
+    if (ai && ai.id && BY[ai.id]) return { kind: "app", e: BY[ai.id] };
+    if (ai && ai.code) return { kind: "code" };
+    return r;
+  }
   async function guide(e, first) {
     await line(first, 1300);
     if (!e.el) return more(e.say);                           // nothing to walk to (Mực itself)
@@ -713,6 +843,7 @@
       await pause((s.after || 0) + 200);
       for (let t = 0; t < 20; t++) { const n = nextStep(e); if (!n || n.el !== s.el) break; await pause(100); }   // opened yet?
     }
+    if (e.sel && selected()) for (let t = 0; t < 30 && !vis($("#panel .p-name")); t++) await pause(100);
     if (e.sel && !selected()) {
       await line("Mục này nằm trong khung <b>Chi tiết</b>, chỉ hiện khi bạn đã <b>chọn một chấm</b> trên bản đồ.", 2200);
       const stage = $(".stage");
@@ -725,7 +856,8 @@
       else return more("Hình như chỗ đó đang không hiện trên màn hình này. " + e.say);
     }
     // "open" = a section to open (never close it if it is open already); "click" on a toggle only via the KB's own act
-    const act = e.act === "open" ? (x) => { const d = x.closest("details"); if (d && !d.open) x.click(); } : e.act || "point";
+    const act = el !== target(e) ? "point"                        // the fallback (alt) element: only shown
+      : e.act === "open" ? (x) => { const d = x.closest("details"); if (d && !d.open) x.click(); } : e.act || "point";
     if (vis(el)) await goTo(el, act);
     return more(text);
   }
@@ -744,11 +876,19 @@
     });
     const r = await (async () => { for (let i = 0; i < 20; i++) { await pause(100); const it = document.querySelector("#results:not([hidden]) .result"); if (it) return it; if (!$("#results").hidden && $("#results .result-more")) return null; } return null; })();
     if (!r) { await more(`Mình không thấy <b>${esc(name)}</b> trên bản đồ. Bạn thử gõ tên khác (một phần tên cũng được) nhé.`); return false; }
-    await goTo(r, (el) => el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })));
+    // the result named exactly so ("Player.Die" = member Die of Player), else the first one, said as a near match
+    const low = name.toLowerCase(), tail = low.split(".").pop();
+    const nm = (el) => (el.querySelector(".name")?.textContent || "").trim().toLowerCase(), full = (el) => (el.querySelector(".name")?.title || "").toLowerCase();
+    const all = [...document.querySelectorAll("#results .result")];
+    const exact = all.find((el) => nm(el) === low || full(el) === low || full(el).endsWith("." + low))
+      || (tail !== low ? all.find((el) => nm(el) === tail && full(el).includes(low.split(".")[0])) : null);
+    const hitEl = exact || r, near = exact ? null : (hitEl.querySelector(".name")?.textContent || "").trim();
+    await goTo(hitEl, (el) => el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })));
     await pause(500);
     if (curTab() !== "info") { await goTo($("#panelTabs [data-v='info']"), "click"); await pause(300); }   // its details
+    if (near) await line(`Không có đúng tên <b>${esc(name)}</b>, mình mở cái gần nhất: <b>${esc(near)}</b>. Không phải thì bạn chọn cái khác trong ô tìm nhé.`, 2200);
     if (thenMore) return true;
-    return more(`Đây rồi! Bản đồ đã bay tới <b>${esc(name)}</b>, khung phải là chi tiết của nó: ai dùng nó, nó dùng gì, sửa thì ảnh hưởng tới đâu.`);
+    return more(`Đây rồi! Bản đồ đã bay tới <b>${esc(near || name)}</b>, khung phải là chi tiết của nó: ai dùng nó, nó dùng gì, sửa thì ảnh hưởng tới đâu.`);
   }
   async function toChat(q) {
     await line(pick(["Câu này là chuyện bên trong code rồi. Phần đó bạn AI ở tab <b>Hỏi AI</b> rành hơn mình, để mình đưa bạn qua!",
@@ -785,7 +925,7 @@
       if (talk && dlg && wanted()) { st.wave = true; await line(pick(["Ok! Cần thì cứ gọi mình nhé.", "Chúc bạn đọc code vui! Mình đi ngủ tiếp đây.", "Hẹn gặp lại nha!"]), 1300); }
     } catch { /* stopped again while saying bye */ }
     st.wave = false; st.arm = 0;
-    closeBox(); shown = null; skip = null;
+    closeBox(); shown = null; skip = null; mine = null;
     home = findHome() || home;
     if (home) {
       if (wanted()) { try { await walkTo(home); } catch { /* nothing to stop now */ } }
@@ -806,7 +946,7 @@
   cv.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); start(); } });
   document.addEventListener("keydown", (e) => {
     if (!run) return;
-    if (e.key === "Escape" && !dlg?.querySelector("input")) return cancel(false);   // at any moment, walking too
+    if (e.key === "Escape" && !dlg?.querySelector("input")) { e.stopPropagation(); return cancel(false); }   // at any moment, walking too
     if (!dlg) return;
     if (skip && (e.key === "Enter" || e.key === " ") && ownKeys() && !dlg.querySelector("input, .bd-ch")) { e.preventDefault(); skip(); }
   }, true);
@@ -816,7 +956,14 @@
   document.querySelectorAll("#modeSeg button").forEach((b) => b.addEventListener("click", () => setTimeout(() => settle(false), 900)));
   document.addEventListener("cm:fx", kick);
   document.addEventListener("visibilitychange", kick);
-  setInterval(() => settle(false), 4000);                         // the map moved / zoomed under a sleeping Mực
+  document.querySelectorAll(".modal").forEach((m) => new MutationObserver(() => setTimeout(() => settle(true), 80)).observe(m, { attributes: true, attributeFilter: ["hidden"] }));
+  let view = "";                    // the map moved / zoomed under a sleeping Mực (checked every 4 s, cheap when nothing moved)
+  setInterval(() => {
+    const c = window.__cmOverview?.renderer?.getCamera().getState(), f = window.__cmFocus;
+    const v = (c ? `${c.x.toFixed(4)},${c.y.toFixed(4)},${c.ratio.toFixed(4)}` : "") + (f ? `|${f.zoom().toFixed(3)},${Math.round(f.pan().x)},${Math.round(f.pan().y)}` : "")
+      + `|${innerWidth}x${innerHeight}|${$("#sigma")?.hidden}`;
+    if (v !== view) { view = v; settle(false); }
+  }, 4000);
   const box2 = $("#buddyOn");
   if (box2) {
     box2.checked = localStorage.getItem("cm.buddy") !== "off";

@@ -1022,6 +1022,8 @@ select.cm-pill option, select.cm-pill optgroup { background: var(--card); color:
 #buddy { position: fixed; left: -999px; top: -999px; z-index: 39; width: 72px; height: 72px; cursor: pointer; image-rendering: pixelated; transition: opacity .25s steps(3); outline: none; }
 /* asleep: under the search list (40) on the map page, above the start screen (40) there; busy: above dialogs */
 #buddy.on-start { z-index: 41; }
+/* a dialog open (50): above it, so a click wakes Mực instead of closing the dialog (findHome keeps off its box) */
+body:has(.modal:not([hidden])) #buddy:not(.busy) { z-index: 51; }
 #buddy.busy { z-index: 95; cursor: default; }
 #buddy.bd-fade { opacity: 0; }
 #buddy:focus-visible { filter: drop-shadow(0 0 0 #f2b632) drop-shadow(2px 0 0 #f2b632) drop-shadow(-2px 0 0 #f2b632); }

@@ -111,7 +111,7 @@ Mở Claude Code hoặc Codex trong repo và hỏi:
 
 Thấy AI trả lời kèm mức rủi ro và `file:dòng` là xong. Muốn xem bằng hình thì chạy `python $cm serve --open` (mở `http://localhost:8765`, bấm Ctrl+C để tắt).
 
-> **Sau này sửa code:** không cần làm gì thêm. AI tự dựng lại bản đồ khi câu hỏi đụng tới file vừa sửa; trên web có nút **Dựng lại**; tự chạy lệnh thì `python $cm build` (chỉ đọc lại phần đổi, 10–25 giây).
+> **Sau này sửa code:** không cần làm gì thêm. AI tự dựng lại bản đồ khi câu hỏi đụng tới file vừa sửa; trên web có nút **Dựng lại**; tự chạy lệnh thì `python $cm build` (chỉ đọc lại phần đổi, 10–25 giây; không có gì đổi từ lần dựng trước thì xong ngay, khoảng 1 giây).
 
 ---
 
@@ -194,7 +194,7 @@ Code đổi sau khi dựng bản đồ thì đầu trang hiện nút cam **Dựn
 
 **Giao diện:** mặc định là **Khối pixel** (nút nổi kiểu khối, bản đồ chấm tròn, dây cong). Thanh trên cùng là bầu trời: ngày là hoàng hôn có mây trôi và một bác thợ mỏ thỉnh thoảng đi dạo, đêm có trăng, sao và bác nằm ngủ. Nút ☾ / ☀ đổi ngày / đêm: bác thợ mỏ gạt cần, làn sóng ô vuông đổi giao diện. Ở vùng trống quanh sơ đồ có lá rơi, bướm (ngày) hoặc đom đóm (đêm), không bao giờ đè lên chấm hay dây. Khung trái có **Bắt đầu từ đây** (3 bước cho người mới) và **Màu trên bản đồ**: rê chuột vào một màu thì các chấm loại đó sáng lên. Ở Toàn cảnh còn có **Cách xem** (tô màu theo thư mục / loại, khi nào hiện dây), **Túi đồ** (mỗi loại class / prefab… một ô, bấm để ẩn / hiện), **Thư mục** (thanh tỉ lệ + nhãn từng thư mục, bấm để ẩn, "Chỉ hiện" một thư mục) và **Nâng cao**; thẻ nào cũng thu gọn được. Hiệu ứng nhỏ khác: vòng sáng khi bấm chấm, khối xếp khi đang dựng, khối vỡ khi dựng xong; tắt ở nút **?** → **Giao diện**. Ở đó cũng chọn lại được giao diện **Cổ điển** trước đây.
 
-**Trợ lý Mực:** một lọ mực pixel nằm ngủ ở góc trống của trang (không đè lên chấm, nút hay chữ). Bấm vào Mực, gõ câu hỏi về cách dùng app ("đổi giao diện tối ở đâu", "sửa class này ảnh hưởng tới đâu", "tìm ScoreManager"…): Mực nói một câu, đi tới đúng chỗ, bấm thử cho bạn xem (mở thẻ, đổi tab, mở Hướng dẫn trước nếu cần) rồi giải thích. Mực trả lời ngay từ danh sách chức năng có sẵn; câu khó hiểu thì đoán vài chỗ gần nhất, rồi mới nhờ AI của máy (Claude Code / Codex) chọn giúp, chỉ gửi câu hỏi, không gửi code. Câu hỏi về code thì Mực điền sẵn vào tab **Hỏi AI**. Bật / tắt ở nút **?** → **Giao diện** → **Trợ lý Mực**.
+**Trợ lý Mực:** một lọ mực pixel nằm ngủ ở góc trống của trang (không đè lên chấm, nút hay chữ). Bấm vào Mực, gõ câu hỏi về cách dùng app ("đổi giao diện tối ở đâu", "sửa class này ảnh hưởng tới đâu", "tìm ScoreManager"…): Mực nói một câu, đi tới đúng chỗ, bấm thử cho bạn xem (mở thẻ, đổi tab, mở Hướng dẫn trước nếu cần) rồi giải thích. Nút đổi cài đặt của bạn (đổi model, lọc thư mục, xếp lại bản đồ, chép vào clipboard…) thì Mực chỉ chỗ, để bạn tự bấm. Mực hiểu câu có dấu hay không dấu, viết tắt (ko, đc, ntn…), gõ sai nhẹ và vài từ tiếng Anh (dark mode, search, reload, find usages…); trả lời ngay từ danh sách chức năng có sẵn; câu dài hay khó hiểu thì đưa ra vài chỗ gần nhất để chọn, rồi mới nhờ AI của máy (Claude Code / Codex) chọn giúp, chỉ gửi câu hỏi, không gửi code. Câu hỏi về code thì Mực điền sẵn vào tab **Hỏi AI**. Bật / tắt ở nút **?** → **Giao diện** → **Trợ lý Mực**.
 
 ---
 

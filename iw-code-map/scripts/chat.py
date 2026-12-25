@@ -236,6 +236,20 @@ def _toml(v: str) -> str:
     return json.dumps(v, ensure_ascii=False)  # a JSON string is a valid TOML basic string
 
 
+def kill_tree(proc: subprocess.Popen | None):
+    """Stop a CLI and everything it started: `claude` / `codex` may be a .cmd wrapper around node, and a chat
+    starts the MCP server."""
+    if proc and proc.poll() is None:
+        try:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True,
+                               timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)
+            if proc.poll() is None:
+                proc.kill()
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+
 class ChatRun:
     """One chat turn = one `claude -p` / `codex exec` process. Iterate .events() to stream; .kill() to stop."""
 
@@ -254,12 +268,21 @@ class ChatRun:
         flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
         self.proc = subprocess.Popen(cmd, cwd=str(workdir), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE, creationflags=flags)
-        self.proc.stdin.write(prompt.encode("utf-8"))
-        self.proc.stdin.close()
+        # error output read and time limit running BEFORE the prompt goes in: a prompt bigger than the pipe (~4 KB)
+        # could otherwise block on a CLI that writes errors first, or fail with a bare "Invalid argument" when the
+        # CLI already quit (its own message then stays readable in stderr_tail)
         threading.Thread(target=self._drain_stderr, daemon=True).start()
         self._timer = threading.Timer(MAX_SECONDS, self.kill)
         self._timer.daemon = True
         self._timer.start()
+        threading.Thread(target=self._send, args=(prompt.encode("utf-8"),), daemon=True).start()
+
+    def _send(self, data: bytes):
+        try:
+            self.proc.stdin.write(data)
+            self.proc.stdin.close()
+        except OSError:
+            pass   # the CLI quit early: events() reports it with its error output
 
     def _codex_cmd(self, db, root, workdir, session_id, project, generated, skills, model):
         exe = codex_path()
@@ -316,16 +339,7 @@ class ChatRun:
             self.stderr_tail = (self.stderr_tail + raw.decode("utf-8", "replace"))[-4000:]
 
     def kill(self):
-        if self.proc and self.proc.poll() is None:
-            try:
-                if os.name == "nt":
-                    # the whole tree: `claude` may be a .cmd wrapper around node, and it starts the MCP server
-                    subprocess.run(["taskkill", "/T", "/F", "/PID", str(self.proc.pid)], capture_output=True,
-                                   timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)
-                if self.proc.poll() is None:
-                    self.proc.kill()
-            except (OSError, subprocess.TimeoutExpired):
-                pass
+        kill_tree(self.proc)
 
     def events(self):
         """Yield dicts: session, text (delta), tool, done, error."""
@@ -505,11 +519,22 @@ def _assist_run(engine: str, prompt: str, end: float) -> str | None:
         if left < 3:
             return None
         try:
-            r = subprocess.run(cmd, cwd=str(workdir), env=env, input=prompt.encode("utf-8"), capture_output=True,
-                               timeout=left, creationflags=flags)
-        except (OSError, subprocess.TimeoutExpired):
+            p = subprocess.Popen(cmd, cwd=str(workdir), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, creationflags=flags)
+        except OSError:
             return None
-        out = r.stdout.decode("utf-8", "replace")
+        try:
+            stdout, _ = p.communicate(prompt.encode("utf-8"), timeout=left)
+        except (OSError, subprocess.TimeoutExpired):
+            # subprocess.run would kill only the direct child (a .cmd wrapper) and then wait for its node child
+            # with no limit, still spending the AI quota: stop the whole tree instead
+            kill_tree(p)
+            try:
+                p.communicate(timeout=5)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+            return None
+        out = stdout.decode("utf-8", "replace")
         if engine == "codex":
             texts = []
             for raw in out.splitlines():

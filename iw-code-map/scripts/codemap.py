@@ -24,6 +24,7 @@ Chỉ đọc project; không ghi gì vào repo.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -32,6 +33,7 @@ import shutil
 import subprocess
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 sys.dont_write_bytecode = True  # no __pycache__ inside the skill folder (the Library manages that folder)
@@ -247,7 +249,92 @@ def build(project_arg: str | None, full: bool = False) -> int:
     # first line: where the map goes, so a user who wants another drive can stop now (Ctrl+C) and run `home`
     print(f"Lưu bản đồ ở: {out} ({home_source()}; muốn chỗ khác thì Ctrl+C rồi chạy lệnh home <thư mục>)", flush=True)
     out.mkdir(parents=True, exist_ok=True)
+    with build_lock(out):
+        return _build(p, out, bundled, dotnet, full)
+
+
+@contextlib.contextmanager
+def build_lock(out: Path):
+    """One build per map at a time (the page's Dựng lại, the app, a terminal, an AI): they share the temp files.
+    The OS drops the lock when the process ends, so a killed build never leaves it stuck."""
+    f = open(out / "build.lock", "a+")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        sys.exit(f"{BAD} Đang có một lần dựng khác cho project này (từ trang web, app hoặc một lệnh khác). "
+                 "Chờ nó xong rồi thử lại.")
+    try:
+        yield
+    finally:
+        f.close()
+
+
+def built_at(p: Path) -> float | None:
+    """When the served map's build started reading the sources ('generated'), as a timestamp; None if unknown."""
+    info = map_info(p)
+    try:
+        return datetime.fromisoformat(info["generated"]).timestamp() if info else None
+    except ValueError:
+        return None
+
+
+def builder_stamp() -> str:
+    """What built a map: the C# reader's sources, the Unity wiring step and the app version (content, not file times)."""
+    here = Path(__file__).resolve().parent
+    h = hashlib.sha1(indexer_source_hash().encode())
+    for f in ("unity_wiring.py", "codemap.py"):
+        try:
+            h.update((here / f).read_bytes())
+        except OSError:
+            pass
+    h.update((runtime.app_version() or "").encode())
+    return h.hexdigest()
+
+
+def nothing_changed(p: Path, out: Path, bundled) -> bool:
+    """True when nothing the map is made of changed after the last build started: no code / asset / .meta / plugin
+    file, no folder listing (added, deleted, renamed files), no .csproj, package list or compiled reference, and
+    not the builder itself (skill or app updated). Then the map is still exact and the build can stop at once."""
+    from map_text import STALE_EXT, newer_files
+    t = built_at(p)
+    if t is None or not (out / "code.json").is_file():
+        return False
+    try:
+        if (out / "built-with.txt").read_text(encoding="utf-8").strip() != builder_stamp():
+            return False   # built by another version of CodeMap (skill or app updated): build again
+    except OSError:
+        return False
+    if getattr(sys, "frozen", False):
+        tools = [Path(sys.executable)]
+    else:
+        here = Path(__file__).resolve().parent
+        tools = [here / "unity_wiring.py", here / "codemap.py", Path(bundled) if bundled else indexer_dll()]
+    files = [*tools, p / "Assets", p / "Packages", p / "Packages" / "manifest.json", p / "Packages" / "packages-lock.json",
+             *p.glob("*.csproj"), *(p / "Library" / "ScriptAssemblies").glob("*.dll")]
+    for f in files:
+        try:
+            if f.stat().st_mtime > t:
+                return False
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return False
+    exts = STALE_EXT + (".meta", ".dll", ".asmdef", ".asmref", ".rsp")
+    return next(newer_files(p, t, exts, dirs=True), None) is None
+
+
+def _build(p: Path, out: Path, bundled, dotnet, full: bool) -> int:
     t0 = time.time()
+    if not full and nothing_changed(p, out, bundled):
+        print(f"{OK} Không có gì đổi từ lần dựng trước: bản đồ đang đúng, không cần dựng lại ({out / 'map.json'}).")
+        return 0
     if not bundled and indexer_stale():
         print("Build bộ dựng bản đồ C# (lần đầu cần mạng, khoảng 1 phút)…", flush=True)
         art = indexer_dir()
@@ -258,6 +345,9 @@ def build(project_arg: str | None, full: bool = False) -> int:
             sys.exit(f"{BAD} Build bộ dựng thất bại (xem lỗi ở trên).")
         (art / "source.sha1").write_text(indexer_source_hash(), encoding="utf-8")
     print(f"[1/2] Đọc code C# của {p.name}…", flush=True)
+    # the map's time = before any source is read: a file saved while the build runs then shows as edited after it
+    # (with milliseconds: an AI often edits a file and builds within the same second, which must not look stale after)
+    started = datetime.now().isoformat(timespec="milliseconds")
     tmp_code, tmp_map = out / "code.json.tmp", out / "map.json.tmp"
     cmd = ([str(bundled)] if bundled else [dotnet, str(indexer_dll())]) + [
         "--project", str(p), "--out", str(tmp_code), "--salt", indexer_source_hash()]
@@ -269,7 +359,7 @@ def build(project_arg: str | None, full: bool = False) -> int:
         sys.exit(f"{BAD} Đọc code C# thất bại (mã {r.returncode}). Bản đồ cũ (nếu có) giữ nguyên.")
     print("[2/2] Nối dây Unity (prefab, scene, asset, Inspector, Animation)…", flush=True)
     wiring = runtime.py_cmd("unity_wiring", "--project", str(p), "--code", str(tmp_code),
-                            "--out", str(tmp_map), "--cache", str(out / "wiring-cache.json"))
+                            "--out", str(tmp_map), "--cache", str(out / "wiring-cache.json"), "--generated", started)
     r = subprocess.run(wiring + (["--no-cache"] if full else []))
     if r.returncode != 0:
         tmp_code.unlink(missing_ok=True)
@@ -277,6 +367,7 @@ def build(project_arg: str | None, full: bool = False) -> int:
         sys.exit(f"{BAD} Nối dây Unity thất bại. Bản đồ cũ (nếu có) giữ nguyên.")
     os.replace(tmp_code, out / "code.json")
     os.replace(tmp_map, out / "map.json")  # server sees a newer map.json and rebuilds map.db by itself
+    (out / "built-with.txt").write_text(builder_stamp(), encoding="utf-8")
     print(f"{OK} Xong sau {time.time() - t0:.0f} giây: {out / 'map.json'}")
     return 0
 
@@ -293,20 +384,12 @@ def map_info(p: Path) -> dict | None:
 
 
 def changed_since(p: Path, t: float, limit: int = 5) -> tuple[int, list[str]]:
+    from map_text import newer_files   # same scan as the web's "N file sửa sau" badge
     n, names = 0, []
-    walk = [w for top in ("Assets", "Packages") for w in os.walk(p / top)]   # Packages: embedded packages
-    for root, dirs, files in walk:
-        dirs[:] = [d for d in dirs if not d.startswith(".") and not d.endswith("~")]
-        for fn in files:
-            if fn.endswith((".cs", ".prefab", ".unity", ".asset", ".controller", ".anim")):
-                fp = os.path.join(root, fn)
-                try:
-                    if os.path.getmtime(fp) > t:
-                        n += 1
-                        if len(names) < limit:
-                            names.append(os.path.relpath(fp, p).replace("\\", "/"))
-                except OSError:
-                    pass
+    for fp in newer_files(p, t):
+        n += 1
+        if len(names) < limit:
+            names.append(os.path.relpath(fp, p).replace("\\", "/"))
     return n, names
 
 
@@ -316,10 +399,11 @@ def status(project_arg: str | None) -> int:
     if info is None:
         print(f"Chưa có bản đồ cho {p.name}. Dựng: {runtime.cli_text()} build --project \"{p}\"")
         return 1
-    n, names = changed_since(p, info["mtime"])
-    age = (time.time() - info["mtime"]) / 3600
+    t = built_at(p) or info["mtime"]   # build start: a file saved while it ran counts as edited after it
+    n, names = changed_since(p, t)
+    age = (time.time() - t) / 3600
     print(f"Bản đồ: {info['path']}")
-    print(f"Dựng lúc: {info['generated']} ({age:.1f} giờ trước)")
+    print(f"Dựng lúc: {info['generated'][:19]} ({age:.1f} giờ trước)")
     if n:
         print(f"{WARN} {n} file code/asset sửa sau khi dựng (vd: {', '.join(names)}). Dựng lại nếu cần kết quả mới nhất.")
     else:

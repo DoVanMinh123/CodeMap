@@ -612,7 +612,7 @@ def changes(store, base: str | None = None) -> str:
                 body.append(f"- {g} {len(fs)} file ({sts})")
         if len(groups) > 12:
             body.append(f"- … còn {len(groups) - 12} thư mục")
-    out.append(f"Bản đồ dựng lúc {store.meta.get('generated', '?')}.")
+    out.append(f"Bản đồ dựng lúc {store.meta.get('generated', '?')[:19]}.")
     if stale:
         out.append(f"CẢNH BÁO: {len(stale)} file .cs sửa sau khi dựng bản đồ → dòng/khai báo bị chạm có thể lệch, "
                    "file mới có thể chưa có trong bản đồ. Đề xuất người dùng chạy `codemap.py build` rồi hỏi lại.")

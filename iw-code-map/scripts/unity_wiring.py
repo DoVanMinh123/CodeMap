@@ -471,6 +471,8 @@ def main() -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument("--cache", help="scan results per asset file, reused while the file's size and time are the same")
     ap.add_argument("--no-cache", action="store_true", help="scan every asset again (the cache is rewritten)")
+    ap.add_argument("--generated", help="build start time (local, YYYY-MM-DDTHH:MM:SS.mmm) written as the map's "
+                    "'generated': files saved while the build ran then count as edited after it")
     args = ap.parse_args()
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -703,6 +705,8 @@ def main() -> int:
         "unresolvedInspectorSamples": unresolved_calls, "scriptsNotInMap": sorted(scripts_not_in_map),
         "unresolvedStringCallSamples": sc_unresolved,
     }
+    if args.generated:
+        code["generated"] = args.generated
     Path(args.out).write_text(json.dumps(code, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
     print("## unity_wiring")

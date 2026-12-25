@@ -13,6 +13,26 @@
     document.documentElement.dataset.style = st;
     document.documentElement.dataset.theme = localStorage.getItem("cm.theme") || (st === "block" ? "light" : "dark");
   })();
+  // a file of the page could not be loaded (server busy, connection refused): say so with a reload button instead of
+  // a page that stays on "Đang tải…" (inline styles: style.css may be the missing file)
+  addEventListener("error", function (e) {
+    var t = e.target;
+    if (!t || (t.tagName !== "SCRIPT" && t.tagName !== "LINK") || window.cmBootFail) return;
+    window.cmBootFail = true;
+    var show = function () {
+      var b = document.createElement("div");
+      b.setAttribute("role", "alert");
+      b.style.cssText = "position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:9999;background:#a33;color:#fff;padding:10px 14px;font:14px Segoe UI,sans-serif;border:3px solid #511;box-shadow:3px 3px 0 rgba(0,0,0,.3)";
+      b.textContent = "Không tải được một phần giao diện (" + (t.getAttribute("src") || t.getAttribute("href") || "") + "). ";
+      var r = document.createElement("button");
+      r.textContent = "Tải lại";
+      r.style.cssText = "margin-left:8px;font:inherit;padding:2px 10px;cursor:pointer";
+      r.onclick = function () { location.reload(); };
+      b.appendChild(r);
+      document.body.appendChild(b);
+    };
+    if (document.body) show(); else addEventListener("DOMContentLoaded", show);
+  }, true);
 </script>
 <link rel="stylesheet" href="style.css">
 <script src="vendor/graphlib.min.js"></script>

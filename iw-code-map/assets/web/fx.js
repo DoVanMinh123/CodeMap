@@ -283,7 +283,16 @@ function swapTheme(apply, btn, toDark) {
   const bx = (br.left + br.width / 2) / PX, by = (br.top + br.height / 2) / PX, bBottom = br.bottom / PX;
   const FY = Math.round(((head ? head.bottom : br.bottom) + 84) / PX);       // the ground under the miner
   const MX = Math.round(bx - 50), LX = Math.round(bx - 28);
-  const shakeEls = [document.querySelector(".top"), document.querySelector("main")].filter(Boolean);
+  // the shake moves the header and the page body by whole pixels. Not with a transform: on <main> that would make it
+  // the frame of its fixed / page-anchored children for a moment (hover card, tooltips jump). A positioned box moves by
+  // left / top, an unpositioned one by equal and opposite margins (its size stays the same)
+  const shakeEls = [document.querySelector(".top"), document.querySelector("main")].filter(Boolean)
+    .map((el) => ({ el, rel: getComputedStyle(el).position === "relative" }));
+  const shake = ({ el, rel }, dx, dy) => {
+    const x = dx ? dx + "px" : "", y = dy ? dy + "px" : "", s = el.style;
+    if (rel) { s.left = x; s.top = y; }
+    else { s.marginLeft = x; s.marginRight = dx ? -dx + "px" : ""; s.marginTop = y; s.marginBottom = dy ? -dy + "px" : ""; }
+  };
   const done = {}, once = (k) => (done[k] ? false : (done[k] = true));
   let t = 0, swapped = false;
   const smoke = () => (swapped ? to : from).smoke;
@@ -298,8 +307,9 @@ function swapTheme(apply, btn, toDark) {
       t += dt;
       if (t >= SW && !swapped) { swapped = true; try { apply(); } catch (e) { console.error(e); } }
       const sh = t > 0.6 && t < 0.74 ? Math.round(rnd(-1.5, 1.5) * (1 - (t - 0.6) / 0.14)) : 0;
-      for (const el of shakeEls) el.style.transform = sh ? `translate(${sh * 2}px, ${Math.round(rnd(-1, 1)) * 2}px)` : "";
-      if (t > 3.0) { swapping = false; for (const el of shakeEls) el.style.transform = ""; return false; }
+      for (const s of shakeEls) if (sh) shake(s, sh * 2, Math.round(rnd(-1, 1)) * 2); else if (s.on) shake(s, 0, 0);
+      for (const s of shakeEls) s.on = !!sh;
+      if (t > 3.0) { swapping = false; for (const s of shakeEls) shake(s, 0, 0); return false; }
       return true;
     },
     draw(c, now) {
@@ -427,38 +437,94 @@ function sleepingMiner(c, x, fy) {    // lying under a blanket, helmet and lante
   R(c, x + 2, fy - 3, 7, 3, "#c4352a"); R(c, x + 2, fy - 2, 7, 1, "#a52a20"); R(c, x + 2, fy - 3, 7, 1, "#d9574a");
   R(c, x + 9, fy - 3, 1, 2, "#4a3020");                                                    // boots
 }
+// the scenery is not on the shared loop: it ticks on its own clock (schedule() in scenery), slower than the screen.
+// cmFx.advance() steps it too (sceneAdvance), so a hidden tab can still be checked by eye.
+let sceneAdvance = null;
 function scenery() {
   const top = document.querySelector(".top"), stage = document.querySelector(".stage");
   if (!top || !stage) return;
   const mk = (el, cls) => { const cv = document.createElement("canvas"); cv.className = cls; cv.setAttribute("aria-hidden", "true"); el.prepend(cv); return { cv, c: cv.getContext("2d"), w: 0, h: 0 }; };
   const sky = mk(top, "sky"), amb = mk(stage, "amb");
   // where the graph is (user, 17/12: no effect may go inside the diagram): every visible dot plus a wide margin,
-  // painted on a mask at the canvas' size and cut out of the map effects; refreshed 4 times a second
+  // painted on a mask at the canvas' size and cut out of the map effects. Painting it is dear (~15 ms for 5,000 dots),
+  // so it is painted again only when the view has changed (hook() below listens to the overview's camera / renders and
+  // the focus graph's viewport / renders): once the camera has come to rest, at most 4 times a second for other redraws
+  // (layout running, hover), and once a second during a long camera move. While the camera moves, the last mask is moved
+  // and scaled with it (from the graph → screen mapping then and now), so the bits never sit on the graph meanwhile.
+  // Without those events (no graph yet): 4 times a second, as before.
   const mask = document.createElement("canvas"), mc = mask.getContext("2d");
-  let maskAt = -1;
+  let maskAt = -1, maskDirty = true, viewMoved = false, movedAt = -1e9, maskKind = null, maskOx = 0, maskOy = 0, maskView = null;
   function buildMask() {
     const { w, h } = amb;
     if (mask.width !== w || mask.height !== h) { mask.width = w; mask.height = h; }
     mc.clearRect(0, 0, w, h); mc.fillStyle = "#000";
     const st = stage.getBoundingClientRect(), M = 30;                       // margin around each dot, screen px
     const sig = document.getElementById("sigma"), ov = window.__cmOverview, fc = window.__cmFocus;
+    maskKind = null;
     if (sig && !sig.hidden && sig.offsetWidth && ov?.renderer) {
       const { renderer, graph } = ov, sr = sig.getBoundingClientRect(), ox = sr.left - st.left, oy = sr.top - st.top;
       graph.forEachNode((k) => {
         const d = renderer.getNodeDisplayData(k);
         if (!d || d.hidden) return;
-        const p = renderer.framedGraphToViewport(d), r = (renderer.scaleSize(d.size) + M) / PX;
-        mc.beginPath(); mc.arc((ox + p.x) / PX, (oy + p.y) / PX, r, 0, Math.PI * 2); mc.fill();
+        const p = renderer.framedGraphToViewport(d), r = (renderer.scaleSize(d.size) + M) / PX, x = (ox + p.x) / PX, y = (oy + p.y) / PX;
+        if (x + r < -1 || y + r < -1 || x - r > w + 1 || y - r > h + 1) return;   // wholly off the canvas: paints nothing
+        mc.beginPath(); mc.arc(x, y, r, 0, Math.PI * 2); mc.fill();
       });
+      maskKind = renderer; maskOx = ox; maskOy = oy;
     } else if (fc && fc.container()?.offsetWidth && fc.elements().length) {
       const cr = fc.container().getBoundingClientRect(), ox = cr.left - st.left, oy = cr.top - st.top;
       fc.nodes(":visible").forEach((n) => {
         const b = n.renderedBoundingBox({ includeLabels: true });
         mc.fillRect((ox + b.x1 - M) / PX, (oy + b.y1 - M) / PX, (b.w + 2 * M) / PX, (b.h + 2 * M) / PX);
       });
+      maskKind = fc; maskOx = ox; maskOy = oy;
     }
-    maskAt = t;
+    maskView = view();
+    maskAt = t; maskDirty = viewMoved = false;
   }
+  // graph coordinates → mask px of the graph the mask was made from, as it is now: [a, b, c, d, e, f] (canvas transform
+  // order). No layout read: the graph's place in the stage is the one measured when the mask was made.
+  function view() {
+    try {
+      if (maskKind && maskKind === hookedR) {
+        const f = (x, y) => maskKind.framedGraphToViewport({ x, y }), o = f(0, 0), i = f(1, 0), j = f(0, 1);
+        return [(i.x - o.x) / PX, (i.y - o.y) / PX, (j.x - o.x) / PX, (j.y - o.y) / PX, (maskOx + o.x) / PX, (maskOy + o.y) / PX];
+      }
+      if (maskKind && maskKind === hookedC) {
+        const z = maskKind.zoom(), p = maskKind.pan();
+        return [z / PX, 0, 0, z / PX, (maskOx + p.x) / PX, (maskOy + p.y) / PX];
+      }
+    } catch { /* gone */ }
+    return null;
+  }
+  // the old mask carried over to the view now: now ∘ then⁻¹, or null when it cannot be worked out
+  function carry() {
+    const v = view(), m = maskView;
+    if (!v || !m) return null;
+    const det = m[0] * m[3] - m[1] * m[2];
+    if (!det) return null;
+    const ia = m[3] / det, ib = -m[1] / det, ic = -m[2] / det, id = m[0] / det, ie = -(ia * m[4] + ic * m[5]), iff = -(ib * m[4] + id * m[5]);
+    return [v[0] * ia + v[2] * ib, v[1] * ia + v[3] * ib, v[0] * ic + v[2] * id, v[1] * ic + v[3] * id, v[0] * ie + v[2] * iff + v[4], v[1] * ie + v[3] * iff + v[5]];
+  }
+  // listen to the graph views (both can be created or replaced later: checked on every tick, cheap)
+  let hookedR = null, hookedC = null;
+  const onMove = () => { maskDirty = viewMoved = true; movedAt = performance.now(); wake(); };
+  const onDraw = () => { maskDirty = true; };
+  function hook() {
+    const r = window.__cmOverview?.renderer || null;
+    if (r !== hookedR) {
+      try { hookedR?.getCamera().off("updated", onMove); hookedR?.off("afterRender", onDraw); } catch { /* killed */ }
+      hookedR = r; maskDirty = viewMoved = true;
+      try { r?.getCamera().on("updated", onMove); r?.on("afterRender", onDraw); } catch { hookedR = null; }
+    }
+    const cy = window.__cmFocus || null;
+    if (cy !== hookedC) {
+      try { hookedC?.off("viewport", onMove); hookedC?.off("render", onDraw); } catch { /* destroyed */ }
+      hookedC = cy; maskDirty = viewMoved = true;
+      try { cy?.on("viewport", onMove); cy?.on("render", onDraw); } catch { hookedC = null; }
+    }
+  }
+  const moving = () => performance.now() - movedAt < 150;
   const fit = (s) => {
     const r = s.cv.parentElement.getBoundingClientRect(), w = Math.max(1, Math.ceil(r.width / PX)), h = Math.max(1, Math.ceil(r.height / PX));
     if (s.w !== w || s.h !== h) { s.w = s.cv.width = w; s.h = s.cv.height = h; return true; }
@@ -482,33 +548,59 @@ function scenery() {
     for (const [l, r] of [...xs, [hr.width, hr.width]]) { if (l - from > best[1] - best[0]) best = [from, l]; from = Math.max(from, r); }
     gap = (best[0] + best[1]) / 2 / PX; gapAt = t;
   }
+  // the parts of the sky that never move, painted once per size / theme / gap: behind the clouds and stars (sky bands,
+  // sun / moon) and in front of them (the ground row, the sleeping miner); every frame just copies them
+  const back = document.createElement("canvas"), bk = back.getContext("2d");
+  const front = document.createElement("canvas"), fr = front.getContext("2d");
+  let baked = "";
+  function bake(w, h, gy, dark) {
+    const key = `${w}x${h}${dark ? "n" : "d"}${Math.round(gap)}`;
+    if (key === baked) return;
+    baked = key;
+    back.width = front.width = w; back.height = front.height = h;
+    if (!dark) {
+      const L = SKY.light, n = L.bands.length;
+      L.bands.forEach((col, i) => R(bk, 0, Math.round(i * gy / n), w, gy, col));
+      const sx = Math.round(gap), sr = 5;                                                   // the sun, half set
+      for (let dy = -sr; dy <= 0; dy++) { const hw = Math.round(Math.sqrt(sr * sr - dy * dy)); R(bk, sx - hw, gy + dy, hw * 2 + 1, 1, L.sun); }
+      for (let dy = -sr + 2; dy <= 0; dy++) { const hw = Math.round(Math.sqrt((sr - 2) * (sr - 2) - dy * dy)); R(bk, sx - hw, gy + dy, hw * 2 + 1, 1, L.sunCore); }
+      for (let x = 0; x < w; x++) {
+        R(fr, x, gy, 1, 1, hash(x) < 0.5 ? "#5fa83a" : "#55a034");
+        R(fr, x, gy + 1, 1, 2, "#7a5234");
+        if (hash(x + 3) < 0.35) R(fr, x, gy + 1, 1, 1, "#4f9130");
+        else if (hash(x + 5) < 0.1) R(fr, x, gy + 2, 1, 1, "#5e3d24");
+      }
+    } else {
+      const D = SKY.dark, n = D.bands.length;
+      D.bands.forEach((col, i) => R(bk, 0, Math.round(i * gy / n), w, gy, col));
+      const mx = Math.round(gap) + 10, my = 6;                                             // a crescent moon: a disc minus a shifted one
+      disc(bk, mx, my, 4, D.moon); disc(bk, mx + 2, my - 1, 4, D.bands[0]);
+      for (let x = 0; x < w; x++) {
+        R(fr, x, gy, 1, 1, "#2b2f3a"); R(fr, x, gy + 1, 1, 2, "#3a3f4d");
+        const r = hash(x + 1);
+        if (r < 0.04) R(fr, x, gy + 1, 1, 1, "#4fd6d0"); else if (r < 0.07) R(fr, x, gy + 2, 1, 1, "#f2b632"); else if (r < 0.25) R(fr, x, gy + 1, 1, 1, "#454b5a");
+      }
+      sleepingMiner(fr, Math.round(gap) - 4, gy);                                          // evening: he sleeps there
+    }
+  }
   const walker = { x: -10, wait: 8, stop: 0, left: false };
   function drawSky(dt) {
     const { c, w, h } = sky, gy = h - 3;                // ground = the last 3 rows
     if (gapAt < 0 || t - gapAt > 1 || !dt) findGap();
-    if (!night()) {
-      const L = SKY.light, n = L.bands.length;
-      L.bands.forEach((col, i) => R(c, 0, Math.round(i * gy / n), w, gy, col));
-      const sx = Math.round(gap), sr = 5;                                                   // the sun, half set
-      for (let dy = -sr; dy <= 0; dy++) { const hw = Math.round(Math.sqrt(sr * sr - dy * dy)); R(c, sx - hw, gy + dy, hw * 2 + 1, 1, L.sun); }
-      for (let dy = -sr + 2; dy <= 0; dy++) { const hw = Math.round(Math.sqrt((sr - 2) * (sr - 2) - dy * dy)); R(c, sx - hw, gy + dy, hw * 2 + 1, 1, L.sunCore); }
+    const dark = night();
+    bake(w, h, gy, dark);
+    c.drawImage(back, 0, 0);
+    if (!dark) {
+      const L = SKY.light;
       for (const k of clouds) {
         if (k.x == null) k.x = k.f * w;
         k.x += k.v * dt; if (k.x > w + 2) k.x = -9 * k.u;
         const u = k.u, x = k.x, y = k.y;
         R(c, x + 2 * u, y, 3 * u, u, L.cloud); R(c, x + u, y + u, 6 * u, u, L.cloud); R(c, x, y + 2 * u, 8 * u, u, L.cloud); R(c, x + u, y + 3 * u, 6 * u, u, L.cloudLow);
       }
-      for (let x = 0; x < w; x++) {
-        R(c, x, gy, 1, 1, hash(x) < 0.5 ? "#5fa83a" : "#55a034");
-        R(c, x, gy + 1, 1, 2, "#7a5234");
-        if (hash(x + 3) < 0.35) R(c, x, gy + 1, 1, 1, "#4f9130");
-        else if (hash(x + 5) < 0.1) R(c, x, gy + 2, 1, 1, "#5e3d24");
-      }
+      c.drawImage(front, 0, 0);
     } else {
-      const D = SKY.dark, n = D.bands.length;
-      D.bands.forEach((col, i) => R(c, 0, Math.round(i * gy / n), w, gy, col));
-      const mx = Math.round(gap) + 10, my = 6;                                             // a crescent moon: a disc minus a shifted one
-      disc(c, mx, my, 4, D.moon); disc(c, mx + 2, my - 1, 4, D.bands[0]);
+      const D = SKY.dark;
       for (const s of stars) {
         const x = Math.floor(s.f * w), y = Math.floor(s.y * (gy - 1));
         c.globalAlpha = 0.3 + 0.6 * Math.abs(Math.sin(s.p + t * 0.9)); R(c, x, y, 1, 1, D.star);
@@ -524,15 +616,8 @@ function scenery() {
           c.globalAlpha = 1; if (k >= 1) shoot = null;
         }
       }
-      for (let x = 0; x < w; x++) {
-        R(c, x, gy, 1, 1, "#2b2f3a"); R(c, x, gy + 1, 1, 2, "#3a3f4d");
-        const r = hash(x + 1);
-        if (r < 0.04) R(c, x, gy + 1, 1, 1, "#4fd6d0"); else if (r < 0.07) R(c, x, gy + 2, 1, 1, "#f2b632"); else if (r < 0.25) R(c, x, gy + 1, 1, 1, "#454b5a");
-      }
-    }
-    if (night()) {                                     // evening: he sleeps there, a z drifts up now and then
+      c.drawImage(front, 0, 0);                         // the ground and the sleeping miner; a z drifts up now and then
       const hx = Math.round(gap) - 4;
-      sleepingMiner(c, hx, gy);
       if (dt) {
         if (Math.random() < dt * 0.8) zz.push({ x: hx + 1, y: gy - 5, t: 0 });
         for (const z of zz) {
@@ -562,9 +647,14 @@ function scenery() {
     const { c, w, h } = amb;
     c.clearRect(0, 0, w, h);
     if (!dt) return;                                     // a still frame: the map ground stays plain
-    if (maskAt < 0 || t - maskAt > 0.25) buildMask();
+    const rest = !moving(), age = t - maskAt;
+    if (maskAt < 0 || (rest && (viewMoved || (maskDirty && age > 0.25))) || (!rest && age > 1) || (!hookedR && !hookedC && age > 0.25)) buildMask();
     drawLife(c, w, h, dt);
-    c.globalCompositeOperation = "destination-out"; c.drawImage(mask, 0, 0); c.globalCompositeOperation = "source-over";
+    const m = viewMoved ? carry() : null;                // the camera moved since the mask was made: move it along
+    c.globalCompositeOperation = "destination-out";
+    if (m) { c.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]); c.drawImage(mask, 0, 0); c.setTransform(1, 0, 0, 1, 0, 0); }
+    else c.drawImage(mask, 0, 0);
+    c.globalCompositeOperation = "source-over";
   }
   function drawLife(c, w, h, dt) {
     if (!night()) {
@@ -594,28 +684,66 @@ function scenery() {
       c.globalAlpha = 1;
     }
   }
-  let running = false;
-  const L = {
-    stop() { running = false; },
-    step(dt) {
-      if (!running) { still(); return false; }
-      t += dt;
-      fit(sky); fit(amb);
-      drawSky(dt); drawMap(dt);
-      return true;
-    },
-  };
+  let dark = false;                                     // night(), read once a tick
+  function step(dt) {
+    t += dt;
+    dark = night();
+    hook();
+    drawSky(dt); drawMap(dt);
+  }
+
+  /* the clock. Everything here moves 1–9 canvas px (3 screen px each) a second, so 12 frames a second shows the same
+     pixels at the same moments give or take a frame; faster only while something quick is on screen: the walking miner or
+     the butterfly (30 a second: their legs / wings flap 5–8 times a second), a shooting star or a moving graph camera
+     (every frame: the star flies 60 px/s, and the mask has to follow the graph). Nothing runs while the page is hidden,
+     the start screen covers it, effects are off or the look is not "block". */
+  let running = false, timer = 0, req = 0, lastNow = 0, refit = false;
+  const covered = () => document.hidden || document.body.classList.contains("starting");
+  function interval() {
+    if (shoot || moving()) return 0;
+    if (fly || (!dark && walker.wait <= 0 && walker.stop <= 0)) return 1000 / 30;
+    return 1000 / 12;
+  }
+  function schedule() {
+    if (!running || timer || req || covered()) return;
+    const wait = lastNow ? lastNow + interval() - performance.now() - 8 : 0;   // the frame after `wait` lands on time
+    if (wait > 1) timer = setTimeout(() => { timer = 0; req = requestAnimationFrame(frame); }, wait);
+    else req = requestAnimationFrame(frame);
+  }
+  function frame(now) {
+    req = 0;
+    if (!running || covered()) { lastNow = 0; return; }
+    const dt = Math.min(0.25, lastNow ? Math.max(0.001, (now - lastNow) / 1000) : 0.016) * (window.cmFx?.speed || 1);
+    lastNow = now;
+    if (refit) { refit = false; if (fit(sky) | fit(amb)) maskAt = -1; }   // sized and drawn in one go: no blank frame
+    step(dt);
+    schedule();
+  }
+  function wake() {                                      // draw on the next frame (camera moved, theme changed, resized)
+    if (!running || req || covered()) return;
+    clearTimeout(timer); timer = 0;
+    req = requestAnimationFrame(frame);
+  }
+  function halt() { clearTimeout(timer); cancelAnimationFrame(req); timer = req = 0; lastNow = 0; }
+  sceneAdvance = (dt) => { if (running) step(dt); };
   function still() { if (!block()) return; fit(sky); fit(amb); drawSky(0); drawMap(0); }
   function update() {
     const move = block() && enabled();
-    if (move && !running) { running = true; locals.add(L); kick(); }
-    else if (!move && running) running = false;   // the loop draws one still frame and drops it
+    if (move && !running) { running = true; fit(sky); fit(amb); maskAt = -1; schedule(); }
+    else if (!move && running) { running = false; halt(); }
     if (!move) still();
+    else wake();
   }
+  // the canvases follow their boxes, re-sized once the size has settled (not on every frame of a panel drag)
+  let roT = 0;
+  const resized = () => { roT = 0; if (running) { refit = true; wake(); } else if (fit(sky) | fit(amb)) still(); };
+  new ResizeObserver(() => { clearTimeout(roT); roT = setTimeout(resized, 120); }).observe(top);
+  new ResizeObserver(() => { clearTimeout(roT); roT = setTimeout(resized, 120); }).observe(stage);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) halt(); else schedule(); });
+  new MutationObserver(() => { if (covered()) halt(); else schedule(); }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
   new MutationObserver(update).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-style"] });
   document.addEventListener("cm:fx", update);
   reduce.addEventListener?.("change", update);
-  addEventListener("resize", () => { if (!running) still(); });
   update();
 }
 
@@ -651,35 +779,55 @@ function bodyHeight(sec, body) {
   if (!was) sec.classList.remove("rolling");
   return H;
 }
-function drawTube(sec, body, H, at) {
+// a style on a tube part, written only when it changes (only drawTube / untube / tubePaint write these parts)
+function put(el, k, v) { const c = el._put || (el._put = {}); if (c[k] !== v) { c[k] = v; el.style[k] = v; } }
+// the tube's colours follow the card's colour: worked out when the card's colour can have changed (a new roll, a
+// resting tube redrawn, the look / theme switched mid-roll), not on every frame (no getComputedStyle per frame)
+const lookKey = () => document.documentElement.dataset.theme + "|" + document.documentElement.dataset.style;
+function tubePaint(sec, t) {
+  const card = hex(getComputedStyle(sec).backgroundColor);
+  t.look = lookKey();
+  if (t.card === card) return;
+  t.card = card;
+  put(t.tube, "background", mixc(card, "#000000", 0.3));
+  t.bands.forEach((b, j) => {
+    const a0 = Math.PI * j / TUBE_BANDS, a1 = Math.PI * (j + 1) / TUBE_BANDS;
+    const lit = (0.45 + 0.55 * Math.sin((a0 + a1) / 2)) * (j < TUBE_BANDS / 2 ? 1 : 0.92);   // lit from the front, a little from above
+    put(b, "background", mixc(card, "#000000", (1 - lit) * 0.55));
+  });
+  put(t.shine, "background", mixc(card, "#ffffff", 0.6));
+}
+// bodyTop = body.offsetTop, read once per roll by the caller (a layout read every frame would force a layout)
+function drawTube(sec, body, H, at, bodyTop) {
   const t = tubeOf(sec);
   const R = Math.sqrt(16 + 1.4 * at * H / Math.PI) * clamp(at * 7);   // paper wound in so far → the tube's radius
   const F = H * (1 - at);                                               // flat paper still showing
   const pad = sec._pad ?? (sec._pad = parseFloat(getComputedStyle(body).paddingTop) || 0);
   const bodyH = Math.max(0, F + R * 1.85 - 3);
   // the tube's bottom edge lies on the card's bottom border (3 px under the body), so the card ends in the tube
-  const top = body.offsetTop + bodyH + 3 - 2 * R;
-  body.style.boxSizing = "border-box";
-  body.style.overflow = "hidden";
-  body.style.height = bodyH.toFixed(1) + "px";
-  body.style.paddingTop = Math.min(pad, F).toFixed(1) + "px";
-  body.style.paddingBottom = "0";
+  const top = bodyTop + bodyH + 3 - 2 * R;
+  const bs = body.style;
+  if (bs.boxSizing !== "border-box") bs.boxSizing = "border-box";
+  if (bs.overflow !== "hidden") bs.overflow = "hidden";
+  bs.height = bodyH.toFixed(1) + "px";
+  bs.paddingTop = Math.min(pad, F).toFixed(1) + "px";
+  if (bs.paddingBottom !== "0px") bs.paddingBottom = "0";
   const show = R > 0.5;
-  t.tube.style.display = t.cast.style.display = show ? "block" : "none";
+  put(t.tube, "display", show ? "block" : "none"); put(t.cast, "display", show ? "block" : "none");
   if (!show) return;
-  const card = hex(getComputedStyle(sec).backgroundColor), D = 2 * R, inner = Math.max(0, D - 6);
-  Object.assign(t.tube.style, { top: top.toFixed(1) + "px", height: D.toFixed(1) + "px", borderRadius: R.toFixed(1) + "px", background: mixc(card, "#000000", 0.3) });
-  t.cast.style.top = (top - 7).toFixed(1) + "px";
+  if (t.card == null || t.look !== lookKey()) tubePaint(sec, t);
+  const D = 2 * R, inner = Math.max(0, D - 6);
+  put(t.tube, "top", top.toFixed(1) + "px"); put(t.tube, "height", D.toFixed(1) + "px"); put(t.tube, "borderRadius", R.toFixed(1) + "px");
+  put(t.cast, "top", (top - 7).toFixed(1) + "px");
   t.bands.forEach((b, j) => {
     const a0 = Math.PI * j / TUBE_BANDS, a1 = Math.PI * (j + 1) / TUBE_BANDS;
     const y0 = inner * (1 - Math.cos(a0)) / 2, y1 = inner * (1 - Math.cos(a1)) / 2;
-    const lit = (0.45 + 0.55 * Math.sin((a0 + a1) / 2)) * (j < TUBE_BANDS / 2 ? 1 : 0.92);   // lit from the front, a little from above
-    Object.assign(b.style, { top: y0.toFixed(1) + "px", height: (y1 - y0 + 0.6).toFixed(1) + "px", background: mixc(card, "#000000", (1 - lit) * 0.55) });
+    put(b, "top", y0.toFixed(1) + "px"); put(b, "height", (y1 - y0 + 0.6).toFixed(1) + "px");
   });
-  Object.assign(t.shine.style, { top: (inner * 0.22).toFixed(1) + "px", height: Math.max(1, inner * 0.1).toFixed(1) + "px", background: mixc(card, "#ffffff", 0.6) });
+  put(t.shine, "top", (inner * 0.22).toFixed(1) + "px"); put(t.shine, "height", Math.max(1, inner * 0.1).toFixed(1) + "px");
 }
 function untube(sec, body) {
-  if (sec._tube) sec._tube.tube.style.display = sec._tube.cast.style.display = "none";
+  if (sec._tube) { put(sec._tube.tube, "display", "none"); put(sec._tube.cast, "display", "none"); }
   body.style.height = body.style.paddingTop = body.style.paddingBottom = body.style.overflow = body.style.boxSizing = "";
   sec.classList.remove("tubed");
 }
@@ -695,16 +843,18 @@ function roll(sec, closing) {
   const ms = 900 * Math.abs(to - from) || 1, start = performance.now();
   const state = { at: from, raf: 0, H };
   sec._roll = state;
+  const bodyTop = body.offsetTop;                    // the title bar above the body keeps its size while it rolls
+  tubePaint(sec, tubeOf(sec));
   function step(now) {
     const k = clamp((now - start) / ms);
     state.at = from + (to - from) * (-(Math.cos(Math.PI * k) - 1) / 2);   // ease in-out (sine): even, no jerk
-    drawTube(sec, body, H, state.at);
+    drawTube(sec, body, H, state.at, bodyTop);
     if (k < 1) { state.raf = requestAnimationFrame(step); return; }
     sec._roll = null;
     sec.classList.remove("rolling");
     if (closing) sec.classList.add("tubed"); else untube(sec, body);
   }
-  drawTube(sec, body, H, from);
+  drawTube(sec, body, H, from, bodyTop);
   state.raf = requestAnimationFrame(step);
 }
 // folded cards at load, or after the effects / look / theme change: the resting tube (effects on) or none
@@ -716,7 +866,8 @@ function syncTubes() {
     if (enabled() && sec.classList.contains("closed")) {
       const H = bodyHeight(sec, body);
       sec.classList.add("tubed");                 // positioned first: drawTube measures from the card
-      drawTube(sec, body, H, 1);
+      tubePaint(sec, tubeOf(sec));
+      drawTube(sec, body, H, 1, body.offsetTop);
     }
     else if (sec.classList.contains("tubed")) untube(sec, body);
   }
@@ -734,7 +885,7 @@ window.cmFx = {
   },
   pop, sparkle, loader, ambient, swapTheme, roll,
   // checking by eye in a hidden tab (no animation frames there): run the effects forward by `sec` seconds
-  advance(sec) { for (let i = 0; i < Math.round(sec / 0.016); i++) tick(0.016, performance.now() + i * 16); },
+  advance(sec) { for (let i = 0; i < Math.round(sec / 0.016); i++) { tick(0.016, performance.now() + i * 16); sceneAdvance?.(0.016); } },
 };
 document.dispatchEvent(new Event("cm:fx"));
 scenery();

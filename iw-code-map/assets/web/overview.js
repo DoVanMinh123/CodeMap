@@ -60,7 +60,12 @@ function createOverview(deps) {
     hiddenGroups: new Set(load("ov.hiddenGroups", [])),
     hiddenKinds: new Set(load("ov.hiddenKinds", ["delegate"])),
   };
-  let data = null, graph = null, renderer = null, fa2 = null, layoutTimer = null;
+  // `graph` is what Sigma draws: every dot, but only the lines that can show now (the focused dot's, or all of them
+  // with "Luôn hiện"); `all` keeps every line for lookups. Sigma redraws everything it holds on each hover, so ~20k
+  // hidden lines in it made every hover cost 50–130 ms.
+  let all = null, shownFor;
+  let data = null, graph = null, renderer = null, fa2 = null, layoutTimer = null, layoutGraph = null, layoutCopy = 0;
+  let initP = null, stale = false;   // init in flight (one overview, however often it is asked for); a redraw owed while hidden
   let hovered = null, selected = null, hoveredEdge = null, lit = new Set(), named = new Set();
   let groupColors = [], kindColors = {}, theme = {};
   const keyOf = new Map(); // node id ("T:ScoreManager") -> graph key (rid as string)
@@ -140,7 +145,7 @@ function createOverview(deps) {
   function edgeVisible(a) { return a.w > 0 || opt.uses; }
   function neighbours(key) {
     const s = new Set();
-    graph.forEachEdge(key, (e, a, src, dst) => { if (edgeVisible(a)) s.add(src === key ? dst : src); });
+    all.forEachEdge(key, (e, a, src, dst) => { if (edgeVisible(a)) s.add(src === key ? dst : src); });
     // Only the 30 biggest neighbours get a forced label; the rest show theirs when there is room.
     named = new Set([...s].sort((x, y) => graph.getNodeAttribute(y, "deg") - graph.getNodeAttribute(x, "deg")).slice(0, 14)); // fewer forced labels = less overlap
     return s;
@@ -233,10 +238,12 @@ function createOverview(deps) {
     return res;
   }
   function edgeReducer(key, a) {
-    if (!edgeVisible(a)) return { ...a, hidden: true };
-    const src = graph.source(key), dst = graph.target(key);
-    if (isHidden(graph.getNodeAttributes(src)) || isHidden(graph.getNodeAttributes(dst))) return { ...a, hidden: true };
     const focus = hovered || selected;
+    if (!focus && opt.edges !== "all") return { hidden: true };             // the usual case: no line drawn, no lookups
+    const src = graph.source(key), dst = graph.target(key);
+    if (focus && src !== focus && dst !== focus && opt.edges !== "all") return { hidden: true };
+    if (!edgeVisible(a)) return { ...a, hidden: true };
+    if (isHidden(graph.getNodeAttributes(src)) || isHidden(graph.getNodeAttributes(dst))) return { ...a, hidden: true };
     const curve = opt.edgeStyle === "curve";
     const type = curve ? "curve" : "arrow";
     if (focus && (src === focus || dst === focus)) {
@@ -271,19 +278,40 @@ function createOverview(deps) {
     return pos;
   }
   const layoutKey = () => `layout.${data.generated}.${data.nodes.length}`;
+  // the last saved arrangement (any build of this map): { id: [x, y] } (older saves are keyed by row number)
+  function savedLayout() {
+    const own = load(layoutKey(), null);
+    if (own) return { pos: own, exact: true };
+    const k = Object.keys(localStorage).find((x) => x.startsWith("cm.layout."));
+    const old = k && load(k.slice(3), null);
+    return old && old.byId ? { pos: old.byId, exact: false } : null;
+  }
 
-  async function init() {
+  // one overview however often it is asked for (switching mode / going back while it loads made a second Sigma)
+  function init() {
+    if (!initP) initP = doInit().catch((e) => { initP = null; throw e; });
+    return initP;
+  }
+  async function doInit() {
     const raw = await fetch("/api/overview").then((r) => { if (!r.ok) throw new Error(r.statusText); return r.json(); });
     data = raw;
     data.generated = deps.meta().generated;
     readTheme();
     graph = new Graph({ type: "directed", multi: false, allowSelfLoops: false });
-    const cached = load(layoutKey(), null);
-    const pos = cached || seedPositions();
+    const saved = savedLayout(), seed = seedPositions();
+    // this very map saved before: as it was. A rebuilt map: each dot where it was by id; dots new since then start
+    // in their folder's cluster. Enough of the old arrangement left = no new layout run (7 s of busy page)
+    let known = 0;
+    const posOf = (rid, id) => {
+      if (saved?.exact) return (saved.pos.byId ? saved.pos.byId[id] : saved.pos[rid]) || seed[rid];
+      const p = saved?.pos[id];
+      if (p) { known++; return p; }
+      return seed[rid];
+    };
     for (const [rid, id, k, n, f, fl, grp, deg, members] of data.nodes) {
       const key = String(rid);
       keyOf.set(id, key);
-      const p = pos[rid] || [0, 0];
+      const p = posOf(rid, id) || [0, 0];
       graph.addNode(key, {
         x: p[0], y: p[1], label: n, id, k, f, grp, deg, members,
         fl, editor: /\/Editor\//.test(f),
@@ -291,10 +319,14 @@ function createOverview(deps) {
         color: "#888",
       });
     }
+    all = new Graph({ type: "directed", multi: false, allowSelfLoops: false });
+    graph.forEachNode((k) => all.addNode(k));
     for (const [a, b, w, wu, kinds] of data.edges) {
       const s = String(a), t = String(b);
-      if (graph.hasNode(s) && graph.hasNode(t)) graph.addDirectedEdge(s, t, { w, wu, kinds, type: "arrow", size: 1 });
+      if (all.hasNode(s) && all.hasNode(t)) all.addDirectedEdge(s, t, { w, wu, kinds, type: "arrow", size: 1 });
     }
+    shownFor = undefined;
+    syncEdges();
     renderer = new Sigma(graph, container, {
       renderLabels: true,
       labelFont: "Segoe UI, system-ui, sans-serif",
@@ -319,10 +351,10 @@ function createOverview(deps) {
       allowInvalidContainer: true, // the view is hidden while the focus view is shown
     });
     window.__cmOverview = { renderer, graph }; // handy for debugging in the browser console
-    renderer.on("enterNode", ({ node }) => { hovered = node; lit = neighbours(node); renderer.refresh({ skipIndexation: true }); showTip(node); });
-    renderer.on("leaveNode", () => { hovered = null; lit = selected ? neighbours(selected) : new Set(); renderer.refresh({ skipIndexation: true }); hideTip(); });
-    renderer.on("enterEdge", ({ edge, event }) => { hoveredEdge = edge; renderer.refresh({ skipIndexation: true }); showEdgeTip(edge, event); container.style.cursor = "pointer"; });
-    renderer.on("leaveEdge", () => { hoveredEdge = null; renderer.refresh({ skipIndexation: true }); hideTip(); container.style.cursor = ""; });
+    renderer.on("enterNode", ({ node }) => { hovered = node; lit = neighbours(node); syncEdges(); renderer.scheduleRefresh({ skipIndexation: true }); showTip(node); });
+    renderer.on("leaveNode", () => { hovered = null; lit = selected ? neighbours(selected) : new Set(); syncEdges(); renderer.scheduleRefresh({ skipIndexation: true }); hideTip(); });
+    renderer.on("enterEdge", ({ edge, event }) => { hoveredEdge = edge; renderer.scheduleRefresh({ skipIndexation: true }); showEdgeTip(edge, event); container.style.cursor = "pointer"; });
+    renderer.on("leaveEdge", () => { hoveredEdge = null; renderer.scheduleRefresh({ skipIndexation: true }); hideTip(); container.style.cursor = ""; });
     renderer.on("clickNode", ({ node }) => {
       select(node, true);
       // a ring + pixel bits from the exact rim of the clicked dot, in its colour (after the redraw: the dot grew)
@@ -334,13 +366,27 @@ function createOverview(deps) {
       });
     });
     renderer.on("doubleClickNode", (e) => { e.preventSigmaDefault(); onOpen(graph.getNodeAttribute(e.node, "id")); });
-    renderer.on("clickStage", () => { if (selected) { selected = null; lit = new Set(); renderer.refresh({ skipIndexation: true }); deps.onDeselect(); updateStatus(); } });
+    renderer.on("clickStage", () => { if (selected) { selected = null; lit = new Set(); syncEdges(); renderer.refresh({ skipIndexation: true }); deps.onDeselect(); updateStatus(); } });
     renderer.getCamera().on("updated", hideTip);
     buildSidebar();
     updateStatus();
-    if (!cached) relayout();
+    if (saved && !saved.exact && known >= data.nodes.length * 0.9) saveLayout();   // kept the old arrangement
+    else if (!saved || !saved.exact) relayout();
   }
   const ASSETS = new Set(["prefab", "scene", "asset", "controller", "anim"]);
+  // put in the drawn graph exactly the lines that can show for the current focus / "Dây" option
+  function syncEdges() {
+    if (!all) return;
+    const want = opt.edges === "all" ? "all" : (hovered || selected || null);
+    if (want === shownFor) return;
+    shownFor = want;
+    const add = (k) => { if (!graph.hasEdge(k)) graph.addDirectedEdgeWithKey(k, all.source(k), all.target(k), { ...all.getEdgeAttributes(k) }); };
+    if (want === "all") { all.forEachEdge(add); return; }
+    // clear all at once: Sigma re-reads the whole map for every single dropped line (a hub has ~2000)
+    if (graph.size) graph.clearEdges();
+    hoveredEdge = null;
+    if (want) all.forEachEdge(want, add);
+  }
 
   /* ---------- layout ---------- */
   function relayout() {
@@ -348,27 +394,42 @@ function createOverview(deps) {
     stopLayout();
     const settings = { ...forceAtlas2.inferSettings(graph), barnesHutOptimize: true, linLogMode: true,
                        scalingRatio: 10, gravity: 0.08, slowDown: 3, strongGravityMode: true, adjustSizes: false };
-    fa2 = new FA2Layout(graph, { settings, getEdgeWeight: (e, a) => Math.log2(1 + a.w + 0.25 * a.wu) });
+    // on a bare copy of the graph: Sigma re-reads every dot and line on each change of the graph it draws, so
+    // copying positions twice a second instead of every layout step keeps the page responsive meanwhile
+    layoutGraph = new Graph({ type: "directed", multi: false, allowSelfLoops: false });
+    graph.forEachNode((k, a) => layoutGraph.addNode(k, { x: a.x, y: a.y, size: a.size }));
+    all.forEachEdge((k, a, s, t) => layoutGraph.addDirectedEdge(s, t, { w: a.w, wu: a.wu }));
+    fa2 = new FA2Layout(layoutGraph, { settings, getEdgeWeight: (e, a) => Math.log2(1 + a.w + 0.25 * a.wu) });
     fa2.start();
+    layoutCopy = setInterval(copyLayout, 500);
     const loading = document.getElementById("loading");
     loading.hidden = false;
     loading.textContent = "Đang xếp bố cục… (bấm để dừng)";
     loading.onclick = () => finishLayout();
     layoutTimer = setTimeout(finishLayout, LAYOUT_MS);
   }
+  function copyLayout() {
+    if (!layoutGraph) return;
+    graph.updateEachNodeAttributes((k, a) => { const p = layoutGraph.getNodeAttributes(k); a.x = p.x; a.y = p.y; return a; }, { attributes: ["x", "y"] });
+  }
   function stopLayout() {
     clearTimeout(layoutTimer);
+    clearInterval(layoutCopy);
     if (fa2) { fa2.kill(); fa2 = null; }
+    if (layoutGraph) { copyLayout(); layoutGraph = null; }
+  }
+  function saveLayout() {
+    const pos = { byId: {} };
+    graph.forEachNode((k, a) => { pos.byId[a.id] = [Math.round(a.x * 10) / 10, Math.round(a.y * 10) / 10]; });
+    // keep only this map's layout in storage
+    Object.keys(localStorage).filter((k) => k.startsWith("cm.layout.")).forEach((k) => localStorage.removeItem(k));
+    try { store(layoutKey(), pos); } catch { /* storage full: layout runs again next time */ }
   }
   function finishLayout() {
     stopLayout();
     const loading = document.getElementById("loading");
     loading.hidden = true; loading.onclick = null;
-    const pos = {};
-    graph.forEachNode((k, a) => { pos[k] = [Math.round(a.x * 10) / 10, Math.round(a.y * 10) / 10]; });
-    // keep only this map's layout in storage
-    Object.keys(localStorage).filter((k) => k.startsWith("cm.layout.")).forEach((k) => localStorage.removeItem(k));
-    try { store(layoutKey(), pos); } catch { /* storage full: layout runs again next time */ }
+    saveLayout();
     renderer.refresh();
     renderer.getCamera().animatedReset({ duration: 400 });
   }
@@ -377,6 +438,7 @@ function createOverview(deps) {
   function select(key, fromClick) {
     selected = key;
     lit = neighbours(key);
+    syncEdges();
     renderer.refresh({ skipIndexation: true });
     updateStatus();
     if (fromClick) onSelect(graph.getNodeAttribute(key, "id"));
@@ -469,7 +531,7 @@ function createOverview(deps) {
     if (!graph) return;
     let nodes = 0, edges = 0;
     graph.forEachNode((k, a) => { if (!isHidden(a)) nodes++; });
-    graph.forEachEdge((e, a, s, t, sa, ta) => { if (edgeVisible(a) && !isHidden(sa) && !isHidden(ta)) edges++; });
+    all.forEachEdge((e, a, s, t) => { if (edgeVisible(a) && !isHidden(graph.getNodeAttributes(s)) && !isHidden(graph.getNodeAttributes(t))) edges++; });
     const sel = selected ? ` · đang chọn <b>${esc(graph.getNodeAttribute(selected, "label"))}</b> (${lit.size} nút nối)` : "";
     setStatus(`<span><b>${nodes.toLocaleString("vi-VN")}</b> class / asset</span><span><b>${edges.toLocaleString("vi-VN")}</b> dây</span>`
       + `<span><i class="dot" style="background:${theme.edgeIn}"></i> dùng nó &nbsp; <i class="dot" style="background:${theme.edgeOut}"></i> nó dùng</span><span>${sel}</span>`);
@@ -483,6 +545,7 @@ function createOverview(deps) {
   function changed() {
     saveOpt();
     if (selected) lit = neighbours(selected);
+    syncEdges();
     renderer.refresh({ skipIndexation: true });
     buildSidebar();
     updateStatus();
@@ -633,18 +696,18 @@ function createOverview(deps) {
   return {
     init,
     ready: () => !!renderer,
-    show() { if (renderer) { renderer.resize(); renderer.refresh(); updateStatus(); } },
+    show() { if (renderer) { renderer.resize(); renderer.refresh(stale ? undefined : { skipIndexation: true }); stale = false; updateStatus(); } },
     // cheap redraw while a panel edge is being dragged (show() re-indexes every node and edge)
     resize() { if (renderer) { renderer.resize(); renderer.refresh({ skipIndexation: true }); } },
     has: (id) => keyOf.has(id),
     selectById,
     jumpTo,
-    clearSelection() { if (renderer && selected) { selected = null; lit = new Set(); renderer.refresh({ skipIndexation: true }); updateStatus(); } },
+    clearSelection() { if (renderer && selected) { selected = null; lit = new Set(); syncEdges(); renderer.refresh({ skipIndexation: true }); updateStatus(); } },
     setTheme() {
       if (!renderer) return;
       readTheme(); buildSidebar();
       if (container.offsetWidth) updateStatus();   // hidden (focus view shown): its own status line stays
-      if (container.offsetWidth) renderer.refresh(); // hidden: show() refreshes later
+      if (container.offsetWidth) renderer.refresh(); else stale = true; // hidden: show() refreshes later
     },
     // left panel legend: light up one kind ("type" = classes, "asset" = Unity assets), null = back to normal
     highlightCat(c) {

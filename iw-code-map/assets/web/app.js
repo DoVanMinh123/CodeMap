@@ -155,6 +155,7 @@ async function setMode(mode, push = true) {
   $("#sideFocus").hidden = mode !== "focus";
   $("#sigma").hidden = mode !== "overview";
   $("#cy").hidden = mode !== "focus";
+  if (mode === "focus") cyOn(); else cyOff();   // hidden, Cytoscape still drew 60 times a second
   $("#hover").hidden = true;
   $("#notice").hidden = true;
   if (mode === "overview") {
@@ -192,6 +193,11 @@ document.querySelectorAll("#modeSeg button").forEach((b) => b.addEventListener("
 /* ---------- focus graph (Cytoscape) ---------- */
 const cy = cytoscape({ container: $("#cy"), minZoom: 0.15, maxZoom: 2.5, boxSelectionEnabled: false, style: [] });
 window.__cmFocus = cy; // fx.js keeps its map effects off the graph
+// the focus graph is attached only while it is shown (setMode): detached, its 60 fps drawing loop stops
+// (own flag: cy.container() still returns the old element after unmount)
+let cyMounted = true;
+function cyOn() { if (!cyMounted) { cy.mount($("#cy")); cyMounted = true; } }
+function cyOff() { if (cyMounted) { cy.unmount(); cyMounted = false; } }
 
 function graphStyle() {
   const fam = { call: css("--e-call"), event: css("--e-event"), type: css("--e-type"), unity: css("--e-unity"), use: css("--e-use") };
@@ -357,6 +363,8 @@ function neatEdges(g, layout) {
 }
 
 function render(g) {
+  if (state.mode !== "focus") { state.graph = g; state.renderedLook = null; return; }   // drawn when the focus view opens
+  cyOn();
   state.graph = g;
   state.renderedLook = document.documentElement.dataset.style;
   cy.elements().remove();
@@ -535,7 +543,7 @@ function groupsHtml(groups, dir, ownerId) {
   return kinds.map((k) => {
     const g = groups[k];
     const m = EDGE[k] || { in: k, out: k, fam: "use" };
-    const color = css(FAMILIES.find((f) => f[0] === m.fam)?.[2] || "--e-use");
+    const color = `var(${FAMILIES.find((f) => f[0] === m.fam)?.[2] || "--e-use"})`;   // follows light / dark
     const open = k !== "uses" && g.total <= 40 && !ownerHasClassList ? " open" : "";
     const rows = g.items.map((it) => rowHtml(it, dir, ownerId)).join("");
     const more = g.total > g.items.length ? `<div class="more">… còn ${g.total - g.items.length} nữa</div>` : "";
@@ -724,7 +732,7 @@ async function loadInspector(id, limit = 15) {
   if (state.inspected !== id) return;
   const n = us.node;
   $("#codeCount").textContent = us.total ? String(us.total) : "";
-  const famColor = (k) => css(FAMILIES.find((f) => f[0] === (EDGE[k]?.fam || "use"))[2]);
+  const famColor = (k) => `var(${FAMILIES.find((f) => f[0] === (EDGE[k]?.fam || "use"))[2]})`;   // follows light / dark
   let html = `<div class="ci-head"><span class="badge ${cat(n.k)}">${esc(KIND_VI[n.k] || n.k)}</span><div class="p-name">${esc(label(n))}</div></div>`;
   if (src.asset) {
     html += `<div class="muted">Asset Unity: không có code C#. Các script gắn vào nó nằm ở tab Chi tiết.</div>`;
@@ -912,11 +920,15 @@ function applyThemeIcon() {
     const room = window.innerWidth - other(s).el.getBoundingClientRect().width - MIN_STAGE;
     return Math.round(Math.max(s.min, Math.min(w, s.max, Math.max(s.min, room))));
   }
-  let frame = 0;
-  function refreshMap(full) {     // the map canvas changed size: redraw it once per frame (cheap while dragging)
+  let frame = 0, lastDraw = 0, trail = 0;
+  function refreshMap(full) {     // the map canvas changed size: redraw it (while dragging at most 5 times a second)
     if (frame) cancelAnimationFrame(frame);
+    clearTimeout(trail);
     frame = requestAnimationFrame(() => {
       frame = 0;
+      const wait = 200 - (performance.now() - lastDraw);
+      if (!full && wait > 0) { trail = setTimeout(() => refreshMap(false), wait); return; }
+      lastDraw = performance.now();
       if (state.mode === "overview") { if (ov && ov.ready()) full ? ov.show() : ov.resize(); } else cy.resize();
     });
   }
@@ -981,8 +993,7 @@ function restyle(lookChanged) {  // colours changed (light / dark, or the look):
   applyThemeIcon();
   cy.style(graphStyle());
   if (lookChanged && state.mode === "focus" && state.graph) render(state.graph); // the block look places circles and curves differently
-  ov?.setTheme();
-  if (state.selected && !$("#panel").hidden) selectNode({ id: state.selected }); // dot colours come from CSS at render
+  ov?.setTheme();   // the right panel's colours are CSS variables: it keeps its scroll and opened sections
   document.dispatchEvent(new Event("cm:theme"));
 }
 $("#themeBtn").addEventListener("click", () => {

@@ -27,7 +27,34 @@
     try { const c = JSON.parse(localStorage.getItem(KEY)); if (c && Array.isArray(c.msgs)) return c; } catch { /* ignore */ }
     return { sessionId: null, lastCtx: null, msgs: [] };
   }
-  function save() { try { localStorage.setItem(KEY, JSON.stringify(conv)); } catch { /* storage full */ } }
+  // The conversation is kept for a page reload, but small next to the 5 MB the browser gives this page (other caches
+  // share it): the last KEEP_MSGS messages and at most KEEP_CHARS of JSON, whole turns, oldest dropped first. When the
+  // browser still says "full", older turns go until it fits; the bar then says how many questions a reload keeps.
+  const KEEP_MSGS = 30, KEEP_CHARS = 600000, PAINT_MS = 125;
+  let keptQs = null;            // questions a reload brings back, when fewer than in the log
+  function save() {
+    let msgs = conv.msgs.slice(-KEEP_MSGS), full = false;
+    for (;;) {
+      while (msgs.length && msgs[0].role !== "user") msgs = msgs.slice(1);   // start at a question
+      const s = JSON.stringify({ ...conv, msgs });
+      if (s.length <= KEEP_CHARS || !msgs.length) {
+        try { localStorage.setItem(KEY, s); break; }
+        catch {
+          full = true;
+          if (!msgs.length) { try { localStorage.removeItem(KEY); } catch { /* ignore */ } break; }  // no stale old one
+        }
+      }
+      msgs = msgs.slice(1);
+    }
+    const qs = (a) => a.filter((x) => x.role === "user").length;
+    keptQs = msgs.length < conv.msgs.length ? qs(msgs) : null;
+    if (full) console.warn(`CodeMap chat: bộ nhớ trình duyệt đầy, chỉ lưu ${keptQs ?? 0} câu hỏi gần nhất.`);
+    showCount();
+  }
+  function showCount() {
+    const n = conv.msgs.filter((m) => m.role === "user").length, el = $("#chatCount");
+    el.textContent = !n ? "" : `${n} câu hỏi` + (keptQs != null && keptQs < n ? ` · mở lại trang còn ${keptQs} câu gần nhất` : "");
+  }
 
   /* ---------- context: the node the question is about ---------- */
   function ctxNode() {
@@ -149,12 +176,26 @@
       + (tags.length || u.hit ? `<span class="cc-tags">${tags.join("")}${u.hit ? `<span class="cc-badge">chưa chắc</span>` : ""}</span>` : "") + `</div>` : "";
     return `<div class="chat-card${m ? "" : " plain"}">${head}<div class="cc-b">${u.html}</div>${foot}</div>`;
   }
-  function md(src) {
+  // md() of a whole answer = the blocks below + the summary rule. While an answer streams, mdBlocks() runs on the
+  // unfinished end only: `cut` (optional) gets the last point where every block before it is final (a blank line
+  // outside a ``` fence with no list / warning heading waiting, or a fence), with the block count and `seen` there.
+  function md(src) { return sumFirst(mdBlocks(src, { block: isBlock(), seen: new Set() })); }
+  // a long answer without its own summary: its opening paragraph is the summary
+  const wantsSum = (out) => out.length >= 4 && !out.some((h) => h.startsWith(`<div class="chat-sum">`)) && out[0].startsWith("<p>");
+  const asSum = (h) => `<div class="chat-sum">${h.slice(3, -4)}</div>`;
+  function sumFirst(out) {
+    if (wantsSum(out)) out[0] = asSum(out[0]);
+    return out.join("");
+  }
+  function mdBlocks(src, ctx, cut) {
     const out = [];
-    const ctx = { block: isBlock(), seen: new Set() };
     let warn = null;          // a warning heading waiting for its list
     const parts = src.split(/```/);
+    let pos = 0;              // where the current part starts in src
+    const mark = (at) => { if (cut) { cut.pos = at; cut.n = out.length; cut.seen = new Set(ctx.seen); } };
     parts.forEach((part, i) => {
+      const start = pos, fenced = i < parts.length - 1;  // fenced: a ``` follows this part
+      pos += part.length + 3;
       if (i % 2 === 1) { // code block (first line may be the language)
         const lang = (part.match(/^([\w#+-]*)\n/) || [])[1] || "";
         const body = part.replace(/^[\w#+-]*\n/, "").replace(/\n$/, "");
@@ -162,9 +203,10 @@
           // drawn by drawMermaid() once the answer is complete; the text shows meanwhile
           const svg = mmCache.get(theme() + "\n" + body);
           out.push(`<div class="chat-mermaid${svg ? " drawn" : ""}" data-src="${esc(body)}">${svg || `<pre class="chat-pre">${esc(body)}</pre>`}</div>`);
-          return;
+        } else {
+          out.push(`<div class="chat-code"><div class="chat-code-h">${esc(lang || "code")}<button type="button" data-copycode>Chép</button></div><pre class="chat-pre">${esc(body)}</pre></div>`);
         }
-        out.push(`<div class="chat-code"><div class="chat-code-h">${esc(lang || "code")}<button type="button" data-copycode>Chép</button></div><pre class="chat-pre">${esc(body)}</pre></div>`);
+        if (fenced) mark(pos);   // the closing fence is in: this block is final
         return;
       }
       let list = null, table = null;
@@ -204,14 +246,22 @@
           + rows.map((r) => `<tr>${cells(r).map((c) => `<td>${c}</td>`).join("")}</tr>`).join("") + `</table></div>`);
         table = null;
       };
-      for (const raw of part.split("\n")) {
+      const lines = part.split("\n");
+      let at = start;
+      for (let k = 0; k < lines.length; k++) {
+        const raw = lines[k];
+        at += raw.length + 1;
         const line = raw.trimEnd();
         let m;
         if (/^\s*\|/.test(line)) { flush(); (table ||= []).push(line); continue; }
         flushTable();
         if ((m = line.match(/^\s*[-*•]\s+(.*)$/))) { if (!list || list.tag !== "ul") { flush(); list = { tag: "ul", items: [] }; } list.items.push(m[1]); continue; }
         if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) { if (!list || list.tag !== "ol") { flush(); list = { tag: "ol", items: [] }; } list.items.push(m[1]); continue; }
-        if (!line.trim()) { if (list?.tag !== "p") flush(); continue; }   // blank lines between "**Label:**" paragraphs keep them together
+        if (!line.trim()) {   // blank lines between "**Label:**" paragraphs keep them together
+          if (list?.tag !== "p") flush();
+          if (!list && !warn && k < lines.length - 1) mark(at);   // a whole blank line, nothing waiting
+          continue;
+        }
         const lm = ctx.block && line.trim().match(LABEL_RE);
         if (lm && list?.tag === "p" && !WARN_RE.test(lm[1]) && !/^(?:Tóm tắt|Kết luận|TL;DR)$/i.test(lm[1].trim())) { list.items.push(line.trim()); continue; }
         flush();
@@ -238,11 +288,9 @@
       flush();
       flushTable();
       dropWarn();
+      if (fenced) mark(start + part.length);   // a ``` opens after this text: the text is final
     });
-    // a long answer without its own summary: its opening paragraph is the summary
-    if (out.length >= 4 && !out.some((h) => h.startsWith(`<div class="chat-sum">`)) && out[0].startsWith("<p>"))
-      out[0] = `<div class="chat-sum">${out[0].slice(3, -4)}</div>`;
-    return out.join("");
+    return out;
   }
 
   /* ---------- Mermaid diagrams (vendor/mermaid.tiny.js, loaded on first use) ---------- */
@@ -305,19 +353,18 @@
     return `<div class="chat-tool"><span>${esc(nm)}</span> ${esc(v.length > 90 ? "…" + v.slice(-88) : v)}</div>`;
   }
   const AI_MARK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><circle cx="6" cy="7" r="2"/><circle cx="18" cy="7" r="2"/><circle cx="12" cy="17" r="2"/><path d="M7.5 8.5l3.5 6.5M16.5 8.5L13 15"/></svg>`;
+  const headHtml = (m, i, n) => `<div class="chat-ai-head"><span class="chat-ai-mark">${AI_MARK}</span><b>CodeMap AI</b>`
+    + `<span class="muted">${n ? `· đã tra ${n} chỗ` : m.done ? "" : "· đang đọc code"}</span>`
+    + (m.done && m.text ? `<button type="button" class="chat-copy" data-copy="${i}" title="Chép câu trả lời">Chép</button>` : "") + `</div>`;
+  const typingHtml = (n) => `<div class="chat-typing"><i></i><i></i><i></i><span>${n ? "Đang tra bản đồ" : "Đang nghĩ"}…</span></div>`;
+  const noteHtml = (m) => m.note ? `<div class="chat-meta">${esc(m.note)}</div>` : "";
+  const footHtml = (m) => (m.error ? `<div class="chat-err">${esc(m.error)}</div>` : "") + (m.meta ? `<div class="chat-meta">${esc(m.meta)}</div>` : "");
   function msgHtml(m, i) {
     if (m.role === "user") return `<div class="chat-msg user">${esc(m.text).replace(/\n/g, "<br>")}${m.ctx ? `<div class="chat-about">về ${esc(m.ctx)}</div>` : ""}</div>`;
     const n = (m.tools || []).length;
-    const head = `<div class="chat-ai-head"><span class="chat-ai-mark">${AI_MARK}</span><b>CodeMap AI</b>`
-      + `<span class="muted">${n ? `· đã tra ${n} chỗ` : m.done ? "" : "· đang đọc code"}</span>`
-      + (m.done && m.text ? `<button type="button" class="chat-copy" data-copy="${i}" title="Chép câu trả lời">Chép</button>` : "") + `</div>`;
     const tools = n ? `<details class="chat-tools"${m.done ? "" : " open"}><summary>Xem ${n} bước AI tra cứu</summary>${m.tools.map(toolLine).join("")}</details>` : "";
-    const body = m.text ? md(m.text)
-      : (m.done ? "" : `<div class="chat-typing"><i></i><i></i><i></i><span>${n ? "Đang tra bản đồ" : "Đang nghĩ"}…</span></div>`);
-    const err = m.error ? `<div class="chat-err">${esc(m.error)}</div>` : "";
-    const meta = m.meta ? `<div class="chat-meta">${esc(m.meta)}</div>` : "";
-    const note = m.note ? `<div class="chat-meta">${esc(m.note)}</div>` : "";
-    return `<div class="chat-msg ai">${head}${tools}<div class="chat-ai-body">${note}${body}</div>${err}${meta}</div>`;
+    const body = m.text ? md(m.text) : (m.done ? "" : typingHtml(n));
+    return `<div class="chat-msg ai">${headHtml(m, i, n)}${tools}<div class="chat-ai-body">${noteHtml(m)}${body}</div>${footHtml(m)}</div>`;
   }
   function emptyNew() {
     const id = ctxNode(), nm = id ? esc(ctxName(id)) : "";
@@ -338,8 +385,7 @@
   }
   function render(scroll = true) {
     $("#chatBar").hidden = !conv.msgs.length;
-    const n = conv.msgs.filter((m) => m.role === "user").length;
-    $("#chatCount").textContent = n ? `${n} câu hỏi` : "";
+    showCount();
     if (!conv.msgs.length) {
       log.innerHTML = emptyNew();
       log.querySelectorAll("[data-q]").forEach((b) => b.addEventListener("click", () => {
@@ -351,12 +397,105 @@
     log.innerHTML = conv.msgs.map((m, i) => msgHtml(m, i)).join("");
     if (scroll) log.scrollTop = log.scrollHeight;
   }
+  /* ---------- streaming: the answer is updated in place ---------- */
+  // While an answer streams, only its unfinished end is parsed again (mdBlocks from the last final block) and only that
+  // end of the DOM changes; nodes that stay the same are kept, so a file link can be clicked and text selected while the
+  // answer grows, and the "Xem n bước" box stays open or closed as the user left it. When the answer ends it gets one
+  // full md() render (the same html as after a reload), merged into the same nodes.
+  const frag = (html) => { const t = document.createElement("template"); t.innerHTML = html; return t.content; };
+  const isSum = (h) => h.startsWith(`<div class="chat-sum">`);
+  function morph(a, b, keepOpen) {        // make node a look like node b; a (and its children) stay where they match
+    if (a.nodeType !== b.nodeType || a.nodeName !== b.nodeName) { a.replaceWith(b); return; }
+    if (a.nodeType !== 1) { if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue; return; }
+    for (const { name } of [...a.attributes]) if (!b.hasAttribute(name) && !(keepOpen && name === "open")) a.removeAttribute(name);
+    for (const { name, value } of b.attributes) if (a.getAttribute(name) !== value && !(keepOpen && name === "open")) a.setAttribute(name, value);
+    morphKids(a, [...b.childNodes], null, keepOpen);
+  }
+  function morphKids(parent, kids, after, keepOpen) {   // the children of parent after node `after` (null: all) → kids
+    let a = after ? after.nextSibling : parent.firstChild;
+    for (const b of kids) {
+      if (!a) { parent.appendChild(b); continue; }
+      const next = a.nextSibling;
+      morph(a, b, keepOpen);
+      a = next;
+    }
+    while (a) { const next = a.nextSibling; a.remove(); a = next; }
+  }
+  let live = null;   // the answer being streamed and what is already on screen of it
+  function paintLive(m, i, el) {
+    const n = m.tools.length;
+    if (!live || live.m !== m || live.el !== el || live.block !== isBlock() || live.note !== m.note) {
+      // (re)start: the message without its text; the answer goes after a marker in the body. el itself is kept
+      // (its "enter" animation runs once).
+      morphKids(el, [...frag(msgHtml({ ...m, text: "" }, i)).firstChild.childNodes], null, true);
+      const body = el.querySelector(":scope > .chat-ai-body");
+      body.innerHTML = noteHtml(m) + "<!---->";
+      live = { m, el, body, marker: body.lastChild, block: isBlock(), note: m.note, done: 0, seen: new Set(),
+        n: 0, hasSum: false, first: "", firstShown: "", firstEl: null, head: "", tools: -1, foot: null };
+    }
+    const head = headHtml(m, i, n);
+    if (head !== live.head) { morph(el.firstElementChild, frag(head).firstChild, true); live.head = head; }
+    if (n !== live.tools) {   // new tool lines are added; the box keeps its open / closed state
+      let d = el.querySelector(":scope > details.chat-tools");
+      if (!d && n) { el.firstElementChild.insertAdjacentHTML("afterend", `<details class="chat-tools" open><summary></summary></details>`); d = el.children[1]; }
+      if (d) {
+        const s = `Xem ${n} bước AI tra cứu`;
+        if (d.firstElementChild.textContent !== s) d.firstElementChild.textContent = s;
+        d.insertAdjacentHTML("beforeend", m.tools.slice(d.children.length - 1).map(toolLine).join(""));
+      }
+      live.tools = n;
+    }
+    const foot = footHtml(m);
+    if (foot !== live.foot) { while (live.body.nextSibling) live.body.nextSibling.remove(); live.body.insertAdjacentHTML("afterend", foot); live.foot = foot; }
+    const { body, marker } = live;
+    if (!m.text) { morphKids(body, [...frag(typingHtml(n)).childNodes], marker, true); return; }
+    // parse from the last final block; blocks that became final this time move before the marker
+    const cut = {};
+    let out = mdBlocks(m.text.slice(live.done), { block: live.block, seen: new Set(live.seen) }, cut), fin = [];
+    if (cut.pos > 0) { fin = out.slice(0, cut.n); out = out.slice(cut.n); live.done += cut.pos; live.seen = cut.seen; }
+    // the summary rule of md(): with ≥ 4 blocks and no summary, the first paragraph is shown as the summary
+    const hasSum = live.hasSum || fin.some(isSum) || out.some(isSum);
+    const first = live.n ? live.first : fin.length ? fin[0] : out[0];
+    const want = live.n + fin.length + out.length >= 4 && !hasSum && !!first && first.startsWith("<p>");
+    const finSum = fin.some(isSum);
+    if (!live.n) { const shown = want ? asSum(first) : first; if (fin.length) fin[0] = shown; else if (out.length) out[0] = shown; }
+    const a = [...frag(fin.join("")).childNodes];
+    morphKids(body, a.concat([...frag(out.join("")).childNodes]), marker, true);
+    if (live.n) {   // the first block is already final: switch it to / from the summary look when the rule changes
+      const shown = want ? asSum(live.first) : live.first;
+      if (shown !== live.firstShown) { const nn = frag(shown).firstChild; live.firstEl.replaceWith(nn); live.firstEl = nn; live.firstShown = shown; }
+    }
+    if (a.length) {
+      if (!live.n) { live.first = first; live.firstShown = fin[0]; live.firstEl = marker.nextSibling; }
+      let x = marker;
+      for (let k = 0; k < a.length; k++) x = x.nextSibling;
+      body.insertBefore(marker, x.nextSibling);   // the marker moves, the final blocks' nodes stay where they are
+    }
+    live.n += fin.length;
+    live.hasSum ||= finSum;
+  }
+  // The log follows a streaming answer down, but not while the mouse is pressed in it: a click on a link or a text
+  // selection would land on other text when the log moves. It follows again after the release if it did before.
+  const atBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+  let held = null, follow = false;    // held: the mouse is down in the log (was it following then?)
+  log.addEventListener("pointerdown", () => { held = atBottom(); });
+  const release = () => { if (held) follow = true; held = null; };
+  addEventListener("pointerup", release, true);
+  addEventListener("pointercancel", release, true);
+  addEventListener("blur", release);
   function renderLast() {
-    if (!conv.msgs.length) return render(false); // a new conversation started while the old answer was running
-    const last = log.lastElementChild;
-    const html = msgHtml(conv.msgs[conv.msgs.length - 1], conv.msgs.length - 1);
-    const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
-    if (last && last.classList.contains("ai")) last.outerHTML = html; else render(false);
+    if (!conv.msgs.length) { live = null; return render(false); } // a new conversation started while the old answer was running
+    const last = log.lastElementChild, i = conv.msgs.length - 1, m = conv.msgs[i];
+    const nearBottom = held === null && (follow || atBottom());   // read before any write
+    if (held === null) follow = false;
+    if (!last || !last.classList.contains("ai")) { live = null; render(false); }
+    else if (!m.done && m.role === "ai") paintLive(m, i, last);
+    else {
+      // the whole answer: today's full render, merged into the nodes on screen
+      if (live && live.el === last) live.marker.remove();
+      live = null;
+      morph(last, frag(msgHtml(m, i)).firstChild, false);
+    }
     if (nearBottom) log.scrollTop = log.scrollHeight;
   }
   async function copyText(btn, t) {
@@ -412,6 +551,15 @@
     busy = new AbortController();
     setBusy(true);
     const t0 = Date.now();
+    // at most ~8 repaints a second while the answer streams (each on an animation frame)
+    let tmr = 0, raf = 0, lastPaint = -1e9;
+    const paint = () => {
+      if (tmr || raf) return;
+      tmr = setTimeout(() => {
+        tmr = 0;
+        raf = requestAnimationFrame(() => { raf = 0; lastPaint = performance.now(); renderLast(); });
+      }, Math.max(0, lastPaint + PAINT_MS - performance.now()));
+    };
     try {
       const r = await fetch("/api/chat", {
         method: "POST", headers: { "Content-Type": "application/json" }, signal: busy.signal,
@@ -420,8 +568,7 @@
       if (!r.ok) { let j = {}; try { j = await r.json(); } catch { /* not json */ } throw new Error(j.error || r.statusText); }
       if (nodeId) conv.lastCtx = nodeId;
       const reader = r.body.getReader(), dec = new TextDecoder();
-      let buf = "", pending = false;
-      const paint = () => { if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; renderLast(); }); } };
+      let buf = "";
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
@@ -445,6 +592,7 @@
     } catch (e) {
       m.error = e.name === "AbortError" ? "Đã dừng." : "Lỗi: " + e.message;
     } finally {
+      clearTimeout(tmr); cancelAnimationFrame(raf);   // no late repaint over the full one below (or the diagrams)
       m.done = true;
       if (!m.meta && !m.error) m.meta = `xong sau ${Math.round((Date.now() - t0) / 1000)} giây · ${mode}`
         + (m.model ? ` · ${modelName(m.model)}` : "");
