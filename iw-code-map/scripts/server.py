@@ -1151,7 +1151,8 @@ class Handler(BaseHTTPRequestHandler):
             if (time.time() - Handler.ai_opened[0] < 60 and isinstance(req.get("shown"), str)
                     and os.path.normcase(req["shown"]) != os.path.normcase(shown_project())):
                 return self.json({"cmds": [{"id": "", "action": "reload", "args": Handler.ai_opened[1]}]})
-            return self.json({"cmds": app_link.HUB.next(page, focus if isinstance(focus, (int, float)) else 0)})
+            got = req.get("got") if isinstance(req.get("got"), list) else []
+            return self.json({"cmds": app_link.HUB.next(page, focus if isinstance(focus, (int, float)) else 0, got=got)})
         if path == "/api/ui-done":
             app_link.HUB.answer(str(req.get("id") or ""), {k: v for k, v in req.items() if k != "id"})
             return self.json({"ok": True})

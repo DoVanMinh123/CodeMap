@@ -61,7 +61,10 @@
       return { ok: true, text: `Đã mở ${label(n)} (${fileLine(n)}) trong CodeMap: ${where}.` };
     },
   };
+  const got = [];          // ids of the last commands received: told to the server, which sends the others again
   async function run(c) {
+    if (c.id && got.includes(c.id)) return;
+    if (c.id && got.push(c.id) > 50) got.shift();
     if (c.action === "reload") {     // an AI opened another project
       if (leaving) return;
       leaving = true;
@@ -88,7 +91,7 @@
     for (let miss = 0; me === turn && !leaving;) {
       ctl = new AbortController();
       try {
-        const r = await post("ui-next", { page, focus, shown: shown() }, ctl.signal);
+        const r = await post("ui-next", { page, focus, shown: shown(), got }, ctl.signal);
         if (r.status === 404) return;      // an older server
         if (!r.ok) throw new Error(r.statusText);
         for (const c of (await r.json()).cmds || []) run(c);

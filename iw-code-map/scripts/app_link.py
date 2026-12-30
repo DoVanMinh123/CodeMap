@@ -51,14 +51,18 @@ class Hub:
 
     def __init__(self):
         self.cond = threading.Condition()
-        self.pages: dict[str, dict] = {}     # page id -> {seen, focus, waiting, turn, cmds}
+        self.pages: dict[str, dict] = {}     # page id -> {seen, focus, waiting, turn, cmds, sent}
         self.answers: dict[str, dict | None] = {}
 
-    def next(self, page: str, focus: float, seconds: float = POLL_SECONDS) -> list[dict]:
-        """The page's waiting request: returns its commands as soon as there are any."""
+    def next(self, page: str, focus: float, seconds: float = POLL_SECONDS, got: list | tuple = ()) -> list[dict]:
+        """The page's waiting request: returns its commands as soon as there are any. got = ids of the commands the page
+        has received: a page that gets the focus drops its waiting request for a new one, and a command answered to the
+        dropped one would be lost (nothing tells the server). What is not in `got` is handed out again."""
         end = time.time() + seconds
         with self.cond:
-            p = self.pages.setdefault(page, {"seen": 0.0, "focus": 0.0, "waiting": 0, "turn": 0, "cmds": []})
+            p = self.pages.setdefault(page, {"seen": 0.0, "focus": 0.0, "waiting": 0, "turn": 0, "cmds": [], "sent": []})
+            again = [c for c in p["sent"] if c["id"] not in got and (c["id"] in self.answers or c["action"] == "reload")]
+            p["cmds"], p["sent"] = again + p["cmds"], []
             p["focus"], p["turn"] = focus, p["turn"] + 1
             turn = p["turn"]
             p["waiting"] += 1
@@ -69,6 +73,7 @@ class Hub:
                 if p["turn"] != turn:
                     return []
                 cmds, p["cmds"] = p["cmds"], []
+                p["sent"] = p["sent"] + cmds
                 return cmds
             finally:
                 p["waiting"] -= 1
@@ -127,7 +132,7 @@ class Hub:
         """No answer expected (reload after another project was opened)."""
         with self.cond:
             for p in self.pages.values():
-                p["cmds"].append({"id": "", "action": action, "args": args})
+                p["cmds"].append({"id": secrets.token_hex(8), "action": action, "args": args})
             self.cond.notify_all()
 
 
