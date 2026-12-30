@@ -162,7 +162,9 @@ async function setMode(mode, push = true) {
     if (!ov.ready()) {
       $("#loading").hidden = false;
       $("#loading").textContent = "Đang tải toàn cảnh…";
-      try { await ov.init(); } catch (e) { $("#notice").hidden = false; $("#notice").textContent = "Lỗi tải toàn cảnh: " + e.message; }
+      try { await ov.init(); } catch (e) { $("#notice").hidden = false; $("#notice").textContent = /frame buffer|webgl|blendFunc/i.test(e.message)
+        ? "Máy này không bật được WebGL (phần vẽ bằng card đồ họa) nên không vẽ được Toàn cảnh. Quanh một nút vẫn dùng được."
+        : "Lỗi tải toàn cảnh: " + e.message; }
       if ($("#loading").textContent === "Đang tải toàn cảnh…") $("#loading").hidden = true;
     } else ov.show();
   } else {

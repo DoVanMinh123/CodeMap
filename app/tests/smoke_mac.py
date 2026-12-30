@@ -133,6 +133,18 @@ def main() -> int:
         check(bool(win), "app mở server", said)
         check(bool(state.get("page")), "cửa sổ tải xong trang", f"{state}\n{said}")
         check(state.get("project") == str(project) and state.get("hasMap"), "app mở lại project lần trước", str(state))
+        if state.get("page"):
+            # asks the page to fly to Foo on the whole-project map: it answers "Quanh một nút" when that map is not drawn
+            _, r = request(win["port"], "POST", "/api/ui", {"action": "show", "args": {"id": "T:Foo", "view": "overview", "who": "smoke"}},
+                           {"X-CodeMap-Key": win["key"]})
+            drawn = r.get("ok") and "Toàn cảnh" in r.get("text", "")
+            probe = subprocess.run([sys.executable, str(Path(__file__).with_name("webgl_probe.py"))], capture_output=True,
+                                   encoding="utf-8", errors="replace", timeout=120).stdout.strip()
+            print("  WebGL trên máy này:", probe or "không đo được")
+            if drawn or not probe.startswith("no "):
+                check(drawn, "vẽ được Toàn cảnh", str(r))
+            else:
+                check(r.get("ok"), "máy không có WebGL: vẫn xem được Quanh một nút", str(r))
         shot = os.environ.get("SMOKE_SCREENSHOT")
         if shot:
             time.sleep(4)
