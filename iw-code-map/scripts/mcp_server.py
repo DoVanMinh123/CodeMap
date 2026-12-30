@@ -75,12 +75,22 @@ class Say(Exception):
     """A plain message for the AI instead of a result."""
 
 
-def tools() -> list[dict]:
+# The Claude desktop app starts one server for all its sessions, in a folder of its own: "leave it empty" would then
+# answer about whatever project the CodeMap window shows.
+PROJECT_LOST = {"type": "string", "description": "LUÔN đưa: đường dẫn thư mục bạn đang làm việc (hoặc tên project). "
+                                                 "Server này không biết bạn đang ở thư mục nào."}
+
+
+def tools(lost: bool = False) -> list[dict]:
     out = []
     for t in mcp_map.TOOLS + mcp_map.GIT_TOOLS:
         schema = {**t["inputSchema"], "properties": {**t["inputSchema"]["properties"], "project": PROJECT}}
         out.append({**t, "inputSchema": schema, "annotations": LOOK})
-    return out + OWN_TOOLS
+    out += OWN_TOOLS
+    if lost:
+        out = [{**t, "inputSchema": {**t["inputSchema"], "properties": {**t["inputSchema"]["properties"], "project": PROJECT_LOST}}}
+               if "project" in t["inputSchema"].get("properties", {}) else t for t in out]
+    return out
 
 
 # ---------- which project ------------------------------------------------------------------------------------------
@@ -407,5 +417,5 @@ def main(project: str | None) -> int:
     if project and codemap.find_project(project) is None:
         codemap.need_project(project)   # says why and stops
     s = Session(project)
-    return mcp_rpc.serve(tools(), s.call, version=runtime.app_version() or "skill", instructions=INSTRUCTIONS,
+    return mcp_rpc.serve(tools(lost=s.here() is None), s.call, version=runtime.app_version() or "skill", instructions=INSTRUCTIONS,
                          on_client=s.client, workers=4)

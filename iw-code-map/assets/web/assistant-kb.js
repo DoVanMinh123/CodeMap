@@ -252,7 +252,7 @@ window.CM_KB = [
     say: "Ô <b>Hiệu ứng</b> trong hộp Cách dùng: tắt là bỏ mây, lá, đom đóm, cảnh thợ mỏ và mình sẽ nhảy thẳng tới chỗ cần thay vì đi bộ. Hiệu ứng cũng tự tắt khi máy bật 'giảm chuyển động'." },
   { id: "aiLink", t: "Kết nối AI (Claude Code, Codex)", el: "#aiHead", act: "point", need: ["help"],
     k: ["kết nối ai", "nối claude", "nối codex", "kết nối claude code", "kết nối codex", "mcp", "cài mcp", "nối ai bên ngoài", "dùng codemap trong claude code", "dùng codemap trong codex", "claude code dùng bản đồ", "gỡ kết nối ai", "ngắt kết nối claude"],
-    say: "Mục <b>Kết nối AI</b>: bấm <b>Kết nối</b> cạnh Claude Code hoặc Codex, rồi mở một phiên mới của nó. Từ đó nó tự tra bản đồ khi bạn hỏi về code. Bấm <b>Gỡ</b> để bỏ." },
+    say: "Mục <b>Kết nối AI</b>: bấm <b>Kết nối</b> cạnh Claude Code hoặc Codex, rồi mở một phiên mới của nó (app Claude thì thoát hẳn rồi mở lại). Từ đó nó tự tra bản đồ khi bạn hỏi về code. Bấm <b>Gỡ</b> để bỏ." },
   { id: "aiShow", t: "Cho AI điều khiển cửa sổ", el: "#aiShowLbl", act: "point", need: ["help"],
     k: ["ai điều khiển app", "ai tự mở class", "ai tự nhảy màn hình", "sao màn hình tự nhảy", "không cho ai điều khiển", "tắt ai điều khiển", "cho ai điều khiển cửa sổ"],
     say: "Ô <b>Cho AI điều khiển cửa sổ này</b>: bật thì Claude Code / Codex đã kết nối có thể mở class, file cho bạn xem ở đây (có thông báo tên AI mỗi lần). Bỏ tick thì chúng chỉ tra bản đồ, không đụng tới cửa sổ." },

@@ -40,12 +40,19 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
-      - name: Tests (update check)
+      - name: Tests (update check, AI connection)
         run: python -m unittest discover -s app/tests -v
 
       - name: Build app + installer
         shell: pwsh
         run: ./app/build.ps1 -Version "${{ steps.ver.outputs.version }}" -UpdateRepo "${{ github.repository }}"
+
+      - name: Try the installer (install, update over a running app, uninstall)
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          PYTHONUTF8: "1"
+        shell: pwsh
+        run: python app/tests/smoke_win.py $env:VERSION
 
       - uses: actions/upload-artifact@v4
         with:
@@ -79,7 +86,7 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
-      - name: Tests (update check)
+      - name: Tests (update check, AI connection)
         run: python -m unittest discover -s app/tests -v
 
       - name: Build app + .dmg, then try them

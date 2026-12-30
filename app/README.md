@@ -51,7 +51,7 @@ Python, .NET, thư viện vẽ đồ thị… đã nằm sẵn trong app.
 
 **Hỏi AI:** tab **Hỏi AI** ở khung phải. AI dùng Claude Code hoặc Codex đã cài trên máy, bằng tài khoản của bạn (app không lấy API key). Chọn AI và model ở ô dưới khung soạn.
 
-**Kết nối AI (Claude Code, Codex):** bấm nút **?**, kéo xuống mục **Kết nối AI**, bấm **Kết nối** cạnh Claude Code hoặc Codex, rồi mở một phiên mới của nó trong thư mục project. Từ đó:
+**Kết nối AI (Claude Code, Codex):** bấm nút **?**, kéo xuống mục **Kết nối AI**, bấm **Kết nối** cạnh Claude Code hoặc Codex, rồi làm theo dòng chữ hiện ra: mở một phiên mới trong thư mục project, hoặc thoát hẳn app Claude rồi mở lại. Từ đó:
 
 - Hỏi về code như thường ("ai gọi hàm này", "sửa class này ảnh hưởng tới đâu", "review thay đổi chưa commit"): AI tự tra bản đồ, không cần mở app.
 - Nói "mở trong CodeMap cho tôi xem": app bay tới đúng class, đúng dòng, kèm thông báo tên AI vừa mở. App đang thu nhỏ thì hiện lại, không cướp bàn phím bạn đang gõ.
@@ -91,7 +91,7 @@ Gỡ app không xóa bản đồ. Muốn xóa luôn: trước khi gỡ, ở màn
 
 ## Gặp lỗi
 
-**Kết nối AI xong mà AI không thấy CodeMap:** phiên đang mở không tự nhận, phải mở phiên Claude Code / Codex mới. Trong Claude Code gõ `/mcp` để xem `codemap` có trong danh sách không. Cập nhật app cũng tắt kết nối của phiên đang mở, mở phiên mới là có lại.
+**Kết nối AI xong mà AI không thấy CodeMap:** phiên đang mở không tự nhận, phải mở phiên Claude Code / Codex mới. Dùng app Claude (không phải Terminal) thì thoát hẳn app, cả biểu tượng cạnh đồng hồ, rồi mở lại. Mục Kết nối AI ghi "Chưa nối với app Claude" thì bấm **Nối nốt**. Trong Claude Code gõ `/mcp` để xem `codemap` có trong danh sách không. Cập nhật app cũng tắt kết nối của phiên đang mở, mở phiên mới là có lại.
 
 **Dựng bản đồ bị lỗi:** màn dựng hiện lý do và nút **Xem chi tiết**. Hay gặp nhất là project chưa có `.csproj` (mở project trong Unity một lần) hoặc đường dẫn chọn không phải project Unity.
 

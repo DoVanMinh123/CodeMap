@@ -210,7 +210,7 @@ python $cm connect            # xem đang nối chưa
 python $cm connect all --off  # gỡ
 ```
 
-(Trên web: nút **?** → **Kết nối AI**.) Sau đó mở một phiên AI **mới** trong thư mục project.
+(Trên web: nút **?** → **Kết nối AI**.) Sau đó mở một phiên AI **mới** trong thư mục project; dùng app Claude thì thoát hẳn app rồi mở lại.
 
 | Bạn nói | AI làm |
 | --- | --- |

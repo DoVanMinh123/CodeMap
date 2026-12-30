@@ -123,7 +123,7 @@
 
   /* ---------- "Kết nối AI" in the help dialog ---------- */
   const TEXT = {
-    none: ["Chưa có trên máy", ""], off: ["Chưa nối", "Kết nối"], on: ["Đã nối", "Gỡ"],
+    none: ["Chưa có trên máy", ""], off: ["Chưa nối", "Kết nối"], on: ["Đã nối", "Gỡ"], half: ["Chưa nối với app Claude", "Nối nốt"],
     moved: ["Đang nối tới bản CodeMap khác", "Nối bản này"], taken: ["Tên codemap đang do MCP khác dùng", ""],
   };
   const box = $("#aiList"), msg = $("#aiMsg");

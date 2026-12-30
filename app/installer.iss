@@ -27,6 +27,10 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 ; force: an AI (Claude Code / Codex) may keep codemap-cli.exe running as its MCP server; it has no window to close
 CloseApplications=force
+; Setup opens the app after installing, and the app would inherit this rule of Setup: it then could not follow folder
+; links (junctions) made without admin rights, such as the one Codex is installed behind, and said "Codex is not on this
+; machine" after every update. It guards installers that run as admin; this one never does.
+RedirectionGuard=no
 
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"
