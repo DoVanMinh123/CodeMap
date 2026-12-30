@@ -23,15 +23,21 @@ failed: list[str] = []
 
 
 def check(ok, what: str, more: str = "") -> bool:
-    print(("✓ " if ok else "✗ ") + what + (f"\n    {more.strip()[-1500:]}" if more and not ok else ""), flush=True)
+    print(("✓ " if ok else "✗ ") + what + (f"\n    {more.strip()[-3200:]}" if more and not ok else ""), flush=True)
     if not ok:
         failed.append(what)
     return bool(ok)
 
 
-def setup(exe: Path) -> int:
-    """As updater.py starts it."""
-    return subprocess.run([str(exe), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"], timeout=240).returncode
+def setup(exe: Path) -> tuple[int, str]:
+    """As updater.py starts it → (exit code, end of Setup's log)."""
+    log = Path(os.environ.get("RUNNER_TEMP", ".")) / "codemap-setup.log"
+    cmd = [str(exe), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", f"/LOG={log}"]
+    try:
+        rc = subprocess.run(cmd, timeout=180).returncode
+    except subprocess.TimeoutExpired:
+        rc = -1
+    return rc, log.read_text(encoding="utf-8", errors="replace")[-3000:] if log.is_file() else ""
 
 
 def window(not_pid: int = 0, seconds: int = 90) -> dict:
@@ -76,8 +82,8 @@ def main() -> int:
     other = {"mcpServers": {"khac": {"command": "npx", "args": ["x"]}}, "deploymentMode": "3p"}
     desktop.write_text(json.dumps(other), encoding="utf-8")
 
-    rc = setup(exe)
-    check(rc == 0 and cli.is_file(), "cài lần đầu", f"mã {rc}")
+    rc, log = setup(exe)
+    check(rc == 0 and cli.is_file(), "cài lần đầu", f"mã {rc}\n{log}")
     first = window()
     check(first.get("app"), "bộ cài mở app", str(first))
     check(first.get("page"), "cửa sổ tải xong trang", str(first))
@@ -89,13 +95,15 @@ def main() -> int:
     entry = json.loads(desktop.read_text(encoding="utf-8"))["mcpServers"].get("codemap")
     check(r.returncode == 0 and entry == {"command": str(cli), "args": ["mcp"]}, "nối vào app Claude", r.stdout + r.stderr)
 
-    # an AI keeps the MCP server running during its whole session, and it holds the program file
-    mcp = subprocess.Popen([str(cli), "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    # An AI keeps the MCP server running during its whole session, and it holds the program file. Without a window, as
+    # Claude Code / Codex start it: Setup ends console programs with Ctrl+C, which reaches everything in their console.
+    mcp = subprocess.Popen([str(cli), "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           creationflags=subprocess.CREATE_NO_WINDOW)
     mcp.stdin.write(b'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}\n')
     mcp.stdin.flush()
     check(b"serverInfo" in mcp.stdout.readline(), "MCP trả lời")
-    rc = setup(exe)
-    check(rc == 0, "cập nhật khi app và MCP đang chạy", f"mã {rc}")
+    rc, log = setup(exe)
+    check(rc == 0, "cập nhật khi app và MCP đang chạy", f"mã {rc}\n{log}")
     second = window(not_pid=first["pid"])
     check(second.get("page"), "app mở lại sau khi cập nhật", str(second))
     try:
