@@ -160,7 +160,7 @@
     cands.push({ x: stage.left + 12, y: bottom }, { x: stage.left + 12, y: stage.top + 8 },
       { x: stage.right - SIZE - 14, y: stage.top + 34 }, { x: stage.right - SIZE - 58, y: stage.bottom - SIZE - 34 },
       { x: stage.left + stage.width / 2 - SIZE / 2, y: bottom });
-    const block = [boxOf($(".zoom")), textRect($("#status")), boxOf($("#notice")), boxOf($("#loading")), boxOf($("#hover")), boxOf($("#updCard")), boxOf($("#results")),
+    const block = [boxOf($(".zoom")), textRect($("#status")), boxOf($("#notice")), boxOf($("#loading")), boxOf($("#hover")), boxOf($("#updCard")), boxOf($("#results")), boxOf($("#aiToast")),
       boxOf(document.querySelector(".modal:not([hidden]) .modal-box"))].filter(Boolean);
     return best(cands, block, dots(), stage);
   }

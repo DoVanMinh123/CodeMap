@@ -25,7 +25,8 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-CloseApplications=yes
+; force: an AI (Claude Code / Codex) may keep codemap-cli.exe running as its MCP server; it has no window to close
+CloseApplications=force
 
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"
@@ -43,6 +44,10 @@ Type: filesandordirs; Name: "{app}\_internal"
 [Icons]
 Name: "{group}\CodeMap"; Filename: "{app}\CodeMap.exe"
 Name: "{userdesktop}\CodeMap"; Filename: "{app}\CodeMap.exe"; Tasks: desktopicon
+
+[UninstallRun]
+; Claude Code / Codex connected to this app (Kết nối AI): take the entry out, it would point to a missing program
+Filename: "{app}\codemap-cli.exe"; Parameters: "connect all --off"; Flags: runhidden waituntilterminated; RunOnceId: "mcpoff"
 
 [Run]
 Filename: "{app}\CodeMap.exe"; Description: "Mở CodeMap"; Flags: nowait postinstall skipifsilent

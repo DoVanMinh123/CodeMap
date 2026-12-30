@@ -4,7 +4,7 @@
 
 CodeMap đọc code bằng chính compiler C# và đọc cả file prefab/scene của Unity, nên thấy được những chỗ tìm chữ (grep) bỏ sót: event gắn trong Inspector, script gắn trên prefab, Animation Event, `Invoke("Tên")`. Bạn hỏi qua **Claude Code** hoặc **Codex**, hoặc xem trên web. Công cụ chỉ đọc, không sửa gì trong repo.
 
-> Không muốn cài Python/.NET hay gõ lệnh? Dùng **app CodeMap** cho Windows: cùng bản đồ, cùng trang web, có sẵn mọi thứ, tự báo bản mới ([trang Releases](https://github.com/DoVanMinh123/CodeMap/releases/latest), [hướng dẫn app](../../app/README.md)).
+> Không muốn cài Python/.NET hay gõ lệnh? Dùng **app CodeMap** cho Windows và macOS: cùng bản đồ, cùng trang web, có sẵn mọi thứ, tự báo bản mới ([trang Releases](https://github.com/DoVanMinh123/CodeMap/releases/latest), [hướng dẫn app](../../app/README.md)).
 
 [Cài đặt](#cài-đặt) · [Hỏi được gì](#hỏi-được-gì) · [Xem một thay đổi](#xem-một-thay-đổi) · [Trang web](#trang-web) · [Lệnh](#lệnh) · [Gặp lỗi?](#gặp-lỗi) · [Cập nhật, gỡ](#cập-nhật-đổi-chỗ-lưu-gỡ)
 
@@ -36,6 +36,8 @@ Mở **PowerShell**, chạy lệnh ở cột *Kiểm tra*. Thiếu cái nào th�
 Cài xong thì **đóng PowerShell và mở cửa sổ mới** để máy nhận lệnh vừa cài.
 
 > Cài Python bằng file từ [python.org](https://www.python.org/downloads/) thì nhớ tick **"Add python.exe to PATH"**. Lần dựng bản đồ đầu tiên cần mạng tới **nuget.org** để tải thư viện đọc C#.
+
+> **Trên Mac:** mở **Terminal** thay cho PowerShell, gõ `python3` thay cho `python`. Cài bằng `brew install python@3.13`, `brew install --cask dotnet-sdk` và `xcode-select --install` (git). Thư mục skill là `~/.claude/skills/iw-code-map` hoặc `~/.codex/skills/iw-code-map`; đặt tên ngắn bằng `cm=~/.claude/skills/iw-code-map/scripts/codemap.py` rồi chạy `python3 $cm doctor`, `python3 $cm build`.
 
 ### 2. Chuẩn bị project Unity
 
@@ -198,6 +200,30 @@ Code đổi sau khi dựng bản đồ thì đầu trang hiện nút cam **Dựn
 
 ---
 
+## Kết nối AI (MCP)
+
+Nối một lần, Claude Code và Codex dùng được bản đồ ở mọi project Unity mà không phải nhắc tới skill:
+
+```powershell
+python $cm connect claude     # hoặc: codex, all
+python $cm connect            # xem đang nối chưa
+python $cm connect all --off  # gỡ
+```
+
+(Trên web: nút **?** → **Kết nối AI**.) Sau đó mở một phiên AI **mới** trong thư mục project.
+
+| Bạn nói | AI làm |
+| --- | --- |
+| "Ai gọi `ScoreManager.AddScore`?", "sửa class này ảnh hưởng tới đâu?" | Tra bản đồ của project trong thư mục đang mở |
+| "Review thay đổi chưa commit" | Lấy file, hàm bị chạm kèm mức rủi ro, rồi đọc diff |
+| "Bản đồ còn mới không, cũ thì dựng lại" | Xem và dựng lại (không vướng sandbox của Codex) |
+| "Mở trong CodeMap cho tôi xem" | Đưa cửa sổ CodeMap đang mở tới đúng class, đúng dòng |
+| "Cái tôi đang chọn dùng ở đâu?" | Đọc nút bạn đang chọn trong CodeMap rồi tra |
+
+- MCP chạy trên máy bạn và chỉ đọc project; thứ duy nhất nó ghi là bản đồ. Phần AI tra được (tên hàm, file:dòng, đoạn code) gửi tới dịch vụ AI đó, giống như khi nó tự đọc file.
+- Chỉ AI đã nối trên máy này điều khiển được cửa sổ: mỗi lần mở CodeMap có một khóa mới, nằm trong thư mục người dùng (`.iw-code-map-live`). Tắt hẳn: bỏ tick **Cho AI điều khiển cửa sổ này**.
+- AI khác hỗ trợ MCP: lệnh `connect` in sẵn dòng lệnh server để khai báo.
+
 ## Lệnh
 
 Chạy trong thư mục repo, sau khi đặt `$cm` như [bước 4](#4-dựng-bản-đồ-lần-đầu) (ở chỗ khác thì thêm `--project C:\đường\dẫn\repo`). Không bắt buộc: hỏi AI là AI tự chạy các lệnh này.
@@ -247,7 +273,7 @@ Vì vậy khi bản đồ nói *"không ai dùng"*, hãy tìm thêm tên đó d�
 
 **Hỏi AI báo model quá tải (*"at capacity"*, `503`)** — Chọn model khác trong ô model, hoặc đợi một lúc.
 
-**Codex không tự dựng được bản đồ** — Codex chạy lệnh trong sandbox, có lúc không được ghi ra ngoài repo. Dựng bản đồ bằng lệnh một lần ([cách B](#4-dựng-bản-đồ-lần-đầu)), sau đó Codex dùng bản đồ bình thường.
+**Codex không tự dựng được bản đồ** — Codex chạy lệnh trong sandbox, có lúc không được ghi ra ngoài repo. [Kết nối AI](#kết-nối-ai-mcp) thì hết, hoặc dựng bản đồ bằng lệnh một lần ([cách B](#4-dựng-bản-đồ-lần-đầu)), sau đó Codex dùng bản đồ bình thường.
 
 **Codex đọc hướng dẫn ra chữ lỗi dấu** — Nhắc Codex *"đọc SKILL.md bằng Get-Content -Encoding UTF8"*.
 
@@ -269,7 +295,7 @@ python $cm home --reset                    # về chỗ mặc định (%USERPROF
 
 Thư mục nào cũng được, ổ nào cũng được; chưa có thì công cụ tự tạo. Tắt web trước khi đổi. Không muốn chuyển bản đồ cũ (để lần sau dựng lại ở chỗ mới) thì thêm `--no-move`.
 
-**Gỡ:** xóa thư mục skill (`%USERPROFILE%\.claude\skills\iw-code-map`, `%USERPROFILE%\.codex\skills\iw-code-map`), rồi xóa thư mục bản đồ:
+**Gỡ:** chạy `python $cm connect all --off` nếu đã kết nối AI, xóa thư mục skill (`%USERPROFILE%\.claude\skills\iw-code-map`, `%USERPROFILE%\.codex\skills\iw-code-map`), rồi xóa thư mục bản đồ:
 
 ```powershell
 python $cm home                    # xem bản đồ đang ở đâu (chạy trước khi gỡ skill)

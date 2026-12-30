@@ -44,7 +44,7 @@
       ${info.notes ? `<div class="upd-notes">${esc(info.notes)}</div>` : ""}
       ${info.state === "error" ? `<div class="st-err">Cập nhật bị lỗi: ${esc(info.msg)}</div>` : ""}
       ${working() ? `<div class="st-bar"><i style="width:${info.progress || 3}%"></i></div>
-        <p class="muted">${info.state === "starting" ? "Đang mở bộ cài. CodeMap sẽ tự đóng rồi mở lại bản mới."
+        <p class="muted">${info.state === "starting" ? `${esc(info.msg)} CodeMap sẽ tự đóng rồi mở lại bản mới.`
           : `Đang tải ${info.progress || 0}% của ${info.mb} MB…`}</p>`
       : busy ? `<div class="st-err">${esc(busy)} Cài bây giờ thì việc đó bị dừng giữa chừng.</div>
         <div class="rebuild-actions">

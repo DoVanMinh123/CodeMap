@@ -6,20 +6,33 @@ App có đủ những gì trang web của skill `iw-code-map` đang có: Toàn c
 
 ---
 
-## Cài
+## Cài trên Windows
 
 1. Tải file **`CodeMap-Setup-<phiên bản>.exe`** và chạy nó.
 2. Windows có thể hiện **"Windows protected your PC"** (app chưa có chữ ký số). Bấm **More info → Run anyway**.
 3. Bấm Next tới hết. App cài cho riêng tài khoản của bạn, không cần quyền admin (vào `%LOCALAPPDATA%\Programs\CodeMap`).
 4. Mở **CodeMap** từ menu Start (hoặc biểu tượng ngoài Desktop nếu lúc cài bạn chọn tạo).
 
-### Máy cần có
+## Cài trên Mac
+
+1. Tải file `.dmg` đúng loại chip (menu Apple › *About This Mac* xem dòng **Chip** hoặc **Processor**):
+   - Chip Apple (M1 trở lên): **`CodeMap-<phiên bản>-mac-arm64.dmg`**
+   - Chip Intel: **`CodeMap-<phiên bản>-mac-x64.dmg`**
+2. Mở file `.dmg`, kéo **CodeMap** vào **Applications**, rồi mở CodeMap từ Applications (đừng mở ngay trong cửa sổ `.dmg`: ở đó app không cập nhật và không kết nối AI được).
+3. Lần đầu macOS chặn vì app chưa có chữ ký của Apple: bấm **Done**, vào **System Settings › Privacy & Security**, kéo xuống cuối, bấm **Open Anyway** cạnh dòng CodeMap. Chỉ phải làm một lần. Quen dùng Terminal thì thay bằng một lệnh:
+
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/CodeMap.app
+   ```
+4. macOS có thể hỏi cho CodeMap đọc thư mục **Documents / Desktop / Downloads** nếu project nằm ở đó: bấm **Allow**.
+
+## Máy cần có
 
 | | Cần không | Ghi chú |
 | --- | --- | --- |
-| Windows 10/11 64-bit | **Cần** | Có sẵn Microsoft Edge WebView2. Nếu app báo thiếu thì [tải WebView2 ở đây](https://go.microsoft.com/fwlink/p/?LinkId=2124703). |
+| Windows 10/11 64-bit, hoặc macOS 14 trở lên | **Cần** | Windows có sẵn Microsoft Edge WebView2; nếu app báo thiếu thì [tải ở đây](https://go.microsoft.com/fwlink/p/?LinkId=2124703). Mac không cần cài thêm gì. |
 | Project Unity đã mở bằng Unity ít nhất một lần | **Cần** | Để có các file `.csproj`. Thiếu thì trong Unity: *Preferences › External Tools › Regenerate project files*. |
-| git | Nên có | Để xem thay đổi chưa commit và dựng nhanh hơn. `winget install Git.Git` |
+| git | Nên có | Để xem thay đổi chưa commit và dựng nhanh hơn. Windows: `winget install Git.Git`. Mac: `xcode-select --install` |
 | Claude Code hoặc Codex đã đăng nhập | Chỉ cho **Hỏi AI** | Không có thì phần bản đồ vẫn dùng bình thường. |
 
 Python, .NET, thư viện vẽ đồ thị… đã nằm sẵn trong app.
@@ -38,6 +51,14 @@ Python, .NET, thư viện vẽ đồ thị… đã nằm sẵn trong app.
 
 **Hỏi AI:** tab **Hỏi AI** ở khung phải. AI dùng Claude Code hoặc Codex đã cài trên máy, bằng tài khoản của bạn (app không lấy API key). Chọn AI và model ở ô dưới khung soạn.
 
+**Kết nối AI (Claude Code, Codex):** bấm nút **?**, kéo xuống mục **Kết nối AI**, bấm **Kết nối** cạnh Claude Code hoặc Codex, rồi mở một phiên mới của nó trong thư mục project. Từ đó:
+
+- Hỏi về code như thường ("ai gọi hàm này", "sửa class này ảnh hưởng tới đâu", "review thay đổi chưa commit"): AI tự tra bản đồ, không cần mở app.
+- Nói "mở trong CodeMap cho tôi xem": app bay tới đúng class, đúng dòng, kèm thông báo tên AI vừa mở. App đang thu nhỏ thì hiện lại, không cướp bàn phím bạn đang gõ.
+- Nói "cái tôi đang chọn": AI biết bạn đang chọn nút nào trong app.
+
+AI không sửa được project qua CodeMap; thứ duy nhất nó ghi là bản đồ (khi dựng lại). Không muốn AI đụng tới cửa sổ thì bỏ tick **Cho AI điều khiển cửa sổ này**; bấm **Gỡ** để bỏ hẳn kết nối.
+
 **Lưu bản đồ chỗ khác:** ở màn đầu, bấm **Đổi chỗ…** cạnh dòng "Bản đồ lưu ở". App chuyển các bản đồ đã dựng sang thư mục mới và nhớ cho các lần sau.
 
 Cách xem từng chế độ (Toàn cảnh, Quanh một nút, Ảnh hưởng, Đường chạy) giống hệt trang web của skill: xem nút **?** trong app.
@@ -52,6 +73,8 @@ Cách xem từng chế độ (Toàn cảnh, Quanh một nút, Ảnh hưởng, Đ
 
 Khi có bản mới, góc dưới bên phải hiện thẻ **"Có bản mới"**. Bấm **Xem** để đọc những gì thay đổi, rồi bấm **Cài đặt**: app tải bản mới, kiểm tra file, tự đóng, cài đè rồi mở lại. Bản đồ và cài đặt giữ nguyên. Nếu lúc đó app đang dựng bản đồ hoặc AI đang trả lời, app hỏi trước khi cài.
 
+Trên Mac, app phải nằm trong **Applications** mới tự cập nhật được. Nếu macOS không cho thay app, CodeMap giữ nguyên bản cũ và mở file `.dmg` mới để bạn tự kéo vào Applications.
+
 - **Bỏ qua bản này:** app không nhắc bản đó nữa, tới bản sau mới nhắc.
 - **Kiểm tra ngay / tắt tự kiểm tra:** nút **?** → mục **Phiên bản** (ở đây cũng ghi bạn đang dùng bản nào).
 
@@ -59,13 +82,16 @@ Khi có bản mới, góc dưới bên phải hiện thẻ **"Có bản mới"**
 
 ## Gỡ
 
-**Settings › Apps › Installed apps › CodeMap › Uninstall.**
+- **Windows:** Settings › Apps › Installed apps › CodeMap › Uninstall.
+- **Mac:** nếu đã kết nối AI thì bấm **?** → **Kết nối AI** → **Gỡ** trước, rồi kéo CodeMap từ Applications vào Thùng rác.
 
-Gỡ app không xóa bản đồ. Muốn xóa luôn: trước khi gỡ, ở màn đầu bấm 🗑 từng bản đồ; hoặc sau khi gỡ, xóa thư mục `%USERPROFILE%\.iw-code-map` (hoặc thư mục bạn đã chọn ở "Đổi chỗ…") và file `%USERPROFILE%\.iw-code-map-app.json`.
+Gỡ app không xóa bản đồ. Muốn xóa luôn: trước khi gỡ, ở màn đầu bấm 🗑 từng bản đồ; hoặc sau khi gỡ, xóa thư mục `.iw-code-map` (hoặc thư mục bạn đã chọn ở "Đổi chỗ…") và file `.iw-code-map-app.json` trong thư mục người dùng (Windows: `%USERPROFILE%`, Mac: `~`).
 
 ---
 
 ## Gặp lỗi
+
+**Kết nối AI xong mà AI không thấy CodeMap:** phiên đang mở không tự nhận, phải mở phiên Claude Code / Codex mới. Trong Claude Code gõ `/mcp` để xem `codemap` có trong danh sách không. Cập nhật app cũng tắt kết nối của phiên đang mở, mở phiên mới là có lại.
 
 **Dựng bản đồ bị lỗi:** màn dựng hiện lý do và nút **Xem chi tiết**. Hay gặp nhất là project chưa có `.csproj` (mở project trong Unity một lần) hoặc đường dẫn chọn không phải project Unity.
 
@@ -75,4 +101,10 @@ Gỡ app không xóa bản đồ. Muốn xóa luôn: trước khi gỡ, ở màn
 
 ```powershell
 & "$env:LOCALAPPDATA\Programs\CodeMap\codemap-cli.exe" doctor --project C:\đường\dẫn\repo-unity
+```
+
+Trên Mac:
+
+```bash
+/Applications/CodeMap.app/Contents/MacOS/codemap-cli doctor --project ~/đường/dẫn/repo-unity
 ```

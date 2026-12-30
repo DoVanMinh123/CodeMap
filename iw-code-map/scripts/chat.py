@@ -169,11 +169,11 @@ def build_plugin(workdir: Path, project: str) -> Path:
 
 
 def claude_path() -> str | None:
-    return shutil.which("claude")
+    return runtime.which("claude")
 
 
 def codex_path() -> str | None:
-    return shutil.which("codex")
+    return runtime.which("codex")
 
 
 def session_exists(workdir: Path, session_id: str, engine: str = "claude") -> bool:
@@ -236,20 +236,6 @@ def _toml(v: str) -> str:
     return json.dumps(v, ensure_ascii=False)  # a JSON string is a valid TOML basic string
 
 
-def kill_tree(proc: subprocess.Popen | None):
-    """Stop a CLI and everything it started: `claude` / `codex` may be a .cmd wrapper around node, and a chat
-    starts the MCP server."""
-    if proc and proc.poll() is None:
-        try:
-            if os.name == "nt":
-                subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True,
-                               timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)
-            if proc.poll() is None:
-                proc.kill()
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-
-
 class ChatRun:
     """One chat turn = one `claude -p` / `codex exec` process. Iterate .events() to stream; .kill() to stop."""
 
@@ -267,7 +253,7 @@ class ChatRun:
             cmd, env = self._claude_cmd(db, root, workdir, session_id, project, generated, skills, model)
         flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
         self.proc = subprocess.Popen(cmd, cwd=str(workdir), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.PIPE, creationflags=flags)
+                                     stderr=subprocess.PIPE, creationflags=flags, **runtime.own_group())
         # error output read and time limit running BEFORE the prompt goes in: a prompt bigger than the pipe (~4 KB)
         # could otherwise block on a CLI that writes errors first, or fail with a bare "Invalid argument" when the
         # CLI already quit (its own message then stays readable in stderr_tail)
@@ -339,7 +325,7 @@ class ChatRun:
             self.stderr_tail = (self.stderr_tail + raw.decode("utf-8", "replace"))[-4000:]
 
     def kill(self):
-        kill_tree(self.proc)
+        runtime.kill_tree(self.proc)
 
     def events(self):
         """Yield dicts: session, text (delta), tool, done, error."""
@@ -520,7 +506,7 @@ def _assist_run(engine: str, prompt: str, end: float) -> str | None:
             return None
         try:
             p = subprocess.Popen(cmd, cwd=str(workdir), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                 stderr=subprocess.PIPE, creationflags=flags)
+                                 stderr=subprocess.PIPE, creationflags=flags, **runtime.own_group())
         except OSError:
             return None
         try:
@@ -528,7 +514,7 @@ def _assist_run(engine: str, prompt: str, end: float) -> str | None:
         except (OSError, subprocess.TimeoutExpired):
             # subprocess.run would kill only the direct child (a .cmd wrapper) and then wait for its node child
             # with no limit, still spending the AI quota: stop the whole tree instead
-            kill_tree(p)
+            runtime.kill_tree(p)
             try:
                 p.communicate(timeout=5)
             except (OSError, subprocess.TimeoutExpired):

@@ -10,6 +10,8 @@ Mục tiêu: trả lời câu hỏi "ai dùng gì" bằng **bản đồ dựng t
 
 Mọi lệnh dùng `scripts/codemap.py` trong thư mục skill này, gọi bằng đường dẫn tuyệt đối: `<skill>` dưới đây = thư mục chứa file `SKILL.md` này (Claude Code ghi nó ở dòng "Base directory for this skill"; Codex: thư mục của file vừa đọc). `--project` nhận thư mục project Unity hoặc thư mục repo chứa nó. Bản đồ lưu ở `~/.iw-code-map/<tên project>_<mã đường dẫn>/`, không ghi gì vào repo. Hướng dẫn cho người dùng (cài, lệnh, lỗi thường gặp): `references/README.md`. Người dùng muốn lưu chỗ khác (ổ khác, đỡ chật ổ C): `home "<thư mục>"` (tự chuyển bản đồ cũ sang; web đang chạy thì lệnh từ chối, bảo người dùng tắt web trước); `home` không tham số = xem đang lưu ở đâu; `home --reset` = về mặc định.
 
+**Có công cụ MCP `codemap` (map_search, map_node, map_impact, map_trace, map_usages, map_changes, map_diff, map_context, map_status, map_build, app_show…) thì dùng thẳng chúng** thay cho các lệnh bên dưới: cùng bản đồ, cùng kết quả, nhanh hơn. Chưa có và người dùng muốn nối: `connect claude` / `connect codex` (chỉ chạy khi họ đồng ý, vì nó ghi vào cấu hình của Claude Code / Codex).
+
 ## Các bước
 
 **0. Có bản đồ chưa, còn mới không**

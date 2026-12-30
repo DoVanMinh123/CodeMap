@@ -1,4 +1,5 @@
-"""Draw codemap.ico (the web page's logo: three nodes joined, on a violet-to-cyan rounded square). Needs Pillow.
+"""Draw codemap.ico and codemap.icns (macOS) (the web page's logo: three nodes joined, on a violet-to-cyan rounded
+square). Needs Pillow.
 
   python app/make_icon.py
 """
@@ -35,8 +36,13 @@ def draw() -> Image.Image:
 
 def main():
     out = Path(__file__).with_name("codemap.ico")
-    draw().save(out, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+    logo = draw()
+    logo.save(out, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
     print(out)
+    mac = Image.new("RGBA", (S, S), (0, 0, 0, 0))       # macOS icons keep a margin: 824 of 1024
+    mac.paste(logo.resize((824, 824), Image.LANCZOS), (100, 100))
+    mac.save(out.with_suffix(".icns"))
+    print(out.with_suffix(".icns"))
 
 
 if __name__ == "__main__":

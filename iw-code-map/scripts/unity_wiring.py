@@ -77,7 +77,7 @@ def git_meta_guids(project: Path) -> dict[str, Path] | None:
                               "-c", "grep.fullName=true", "grep", "--untracked", "-z", "--full-name",
                               "-e", "^guid: ", "--", "*.meta"], capture_output=True, check=True).stdout
         top = Path(subprocess.run(["git", "-C", str(project), "rev-parse", "--show-toplevel"],
-                                  capture_output=True, text=True, check=True).stdout.strip())
+                                  capture_output=True, encoding="utf-8", errors="replace", check=True).stdout.strip())
     except (OSError, subprocess.CalledProcessError):
         return None
     result: dict[str, Path] = {}

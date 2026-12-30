@@ -1,4 +1,4 @@
-"""codemap-cli.exe: the packaged app's command line.
+"""codemap-cli.exe (macOS: CodeMap.app/Contents/MacOS/codemap-cli): the packaged app's command line.
 
   codemap-cli.exe <command> …            same as `python codemap.py <command> …` (doctor, build, changes, impact…)
   codemap-cli.exe --run <step> …         internal: one step of the skill as its own process (unity_wiring while
@@ -25,6 +25,8 @@ def main() -> int:
             return 2
         module, args = args[1], args[2:]
     sys.argv = [f"{module}.py", *args]
+    import runtime
+    runtime.mac_environment()
     return importlib.import_module(module).main() or 0
 
 

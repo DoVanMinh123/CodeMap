@@ -9,6 +9,7 @@ The db is rebuilt only when map.json is newer than it (or with --force). Standar
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import sqlite3
@@ -34,7 +35,9 @@ def is_fresh(map_path: Path, db_path: Path) -> bool:
     if not db_path.exists() or db_path.stat().st_mtime < map_path.stat().st_mtime:
         return False
     try:
-        with sqlite3.connect(ro_uri(db_path), uri=True) as con:
+        # closing: `with connect()` alone leaves the file open until the garbage collector runs, and Windows then
+        # refuses to put a new map in its place
+        with contextlib.closing(sqlite3.connect(ro_uri(db_path), uri=True)) as con:
             row = con.execute("SELECT value FROM meta WHERE key='schema'").fetchone()
             return row is not None and int(row[0]) == SCHEMA_VERSION
     except sqlite3.Error:

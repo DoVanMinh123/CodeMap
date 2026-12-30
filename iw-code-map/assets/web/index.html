@@ -351,7 +351,13 @@
         <label class="check" id="fxLbl" style="margin:0"><input type="checkbox" id="fxOn"> Hiệu ứng</label>
         <label class="check" id="buddyLbl" style="margin:0" title="Mực ngủ ở một góc trống; bấm vào để hỏi chỗ nào trong app làm gì"><input type="checkbox" id="buddyOn"> Trợ lý Mực</label>
       </div>
-      <p class="muted">Khối pixel: nút ☾ / ☀ trên cùng đổi ngày / đêm. Cổ điển: giao diện trước đây, để so. Hiệu ứng chỉ có ở Khối pixel và tự tắt khi Windows bật "giảm chuyển động". Trợ lý Mực (chỉ ở Khối pixel): bấm vào Mực đang ngủ để hỏi chỗ nào trong app làm gì, Mực dẫn tới và bấm thử cho bạn xem.</p>
+      <p class="muted">Khối pixel: nút ☾ / ☀ trên cùng đổi ngày / đêm. Cổ điển: giao diện trước đây, để so. Hiệu ứng chỉ có ở Khối pixel và tự tắt khi máy bật "giảm chuyển động". Trợ lý Mực (chỉ ở Khối pixel): bấm vào Mực đang ngủ để hỏi chỗ nào trong app làm gì, Mực dẫn tới và bấm thử cho bạn xem.</p>
+      <h4 id="aiHead">Kết nối AI</h4>
+      <p>Để <b>Claude Code</b> hoặc <b>Codex</b> tự tra bản đồ này khi bạn hỏi về code, và mở đúng chỗ cho bạn xem trong cửa sổ này.</p>
+      <div class="ai-list" id="aiList"></div>
+      <p class="muted" id="aiMsg" role="status"></p>
+      <label class="check" id="aiShowLbl"><input type="checkbox" id="aiShow"> Cho AI điều khiển cửa sổ này</label>
+      <p class="muted">Thử hỏi: "ai đang dùng class này?", "sửa hàm này ảnh hưởng tới đâu, mở trong CodeMap cho tôi xem". AI chỉ đọc bản đồ và dựng lại khi cần, không sửa project qua CodeMap.</p>
       <div id="updHelp" hidden>
         <h4>Phiên bản</h4>
         <div class="upd-help">
@@ -371,6 +377,7 @@
 <script src="app.js"></script>
 <script src="chat.js"></script>
 <script src="update.js"></script>
+<script src="link.js"></script>
 <script src="assistant-kb.js"></script>
 <script src="assistant.js"></script>
 </body>

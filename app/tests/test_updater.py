@@ -17,6 +17,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import updater  # noqa: E402
 
+updater.KIND = "win"        # the tests below are about the Windows file, also when they run on a Mac
 REPO = "owner/CodeMap"
 DL = f"https://github.com/{REPO}/releases/download/v1.0.1/"
 BLOB = b"installer bytes " * 1000
@@ -71,12 +72,12 @@ def api_url():
     return updater.API.format(repo=REPO)
 
 
-def make(routes, current="1.0.0", busy=lambda: "", final=None):
+def make(routes, current="1.0.0", busy=lambda: "", final=None, installer=None):
     net = FakeNet(routes, final)
     started, quits = [], []
     with mock.patch.object(updater.shutil, "rmtree"):
         u = updater.Updater(REPO, current, lambda: quits.append(1), busy=busy, urlopen=net,
-                            run=lambda args: started.append(args))
+                            run=lambda args: started.append(args), installer=installer)
     return u, net, started, quits
 
 
@@ -196,9 +197,9 @@ class Install(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def run_install(self, rel, blob=BLOB, busy=lambda: "", force=False, extra=None, final=None):
+    def run_install(self, rel, blob=BLOB, busy=lambda: "", force=False, extra=None, final=None, installer=None):
         routes = {api_url(): json.dumps(rel).encode(), DL + "CodeMap-Setup-1.0.1.exe": blob, **(extra or {})}
-        u, net, started, quits = make(routes, busy=busy, final=final)
+        u, net, started, quits = make(routes, busy=busy, final=final, installer=installer)
         u.info()
         code, body = u.install(force=force)   # the download runs inline (SyncThread)
         return u, code, body, started, quits
@@ -262,6 +263,47 @@ class Install(unittest.TestCase):
         u, *_ = make(routes, current="1.0.1")
         u.info()
         self.assertEqual(u.install()[0], 409)
+
+    # ---- macOS: another file, and mac_update.py instead of the installer
+    MAC_NAME = "CodeMap-1.0.1-mac-arm64.dmg"
+
+    def mac_install(self, installer):
+        win = release()["assets"][0]
+        rel = release(assets=[win, {**win, "name": self.MAC_NAME, "browser_download_url": DL + self.MAC_NAME}])
+        with mock.patch.object(updater, "KIND", "mac-arm64"):
+            return self.run_install(rel, extra={DL + self.MAC_NAME: BLOB, DL + win["name"]: b"wrong file"}, installer=installer)
+
+    def test_mac(self):
+        class Mac:
+            message = "swap"
+            blocked = staticmethod(lambda: "")
+            prepare = staticmethod(lambda dmg, version: ["swap", dmg.name, version])
+        u, code, _, started, quits = self.mac_install(Mac)
+        self.assertEqual((code, u.state, u.msg), (200, "starting", "swap"))
+        self.assertEqual((started, quits), ([["swap", self.MAC_NAME, "1.0.1"]], [1]))
+
+    def test_mac_not_in_applications(self):
+        class Mac:
+            message = ""
+            blocked = staticmethod(lambda: "Kéo vào Applications")
+        _, code, body, started, quits = self.mac_install(Mac)
+        self.assertEqual((code, body["error"], started, quits), (409, "Kéo vào Applications", [], []))
+
+    def test_mac_bad_dmg_keeps_the_app(self):
+        def broken(dmg, version):
+            raise RuntimeError("codesign báo lỗi")
+
+        class Mac:
+            message = ""
+            blocked = staticmethod(lambda: "")
+            prepare = staticmethod(broken)
+        u, _, _, started, quits = self.mac_install(Mac)
+        self.assertEqual((u.state, u.msg, started, quits), ("error", "codesign báo lỗi", [], []))
+
+    def test_mac_without_a_mac_file(self):
+        with mock.patch.object(updater, "KIND", "mac-x64"):
+            s = updater.summarize(release(), REPO)
+        self.assertIsNone(s["url"])       # the page then offers GitHub
 
 
 if __name__ == "__main__":

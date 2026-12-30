@@ -7,17 +7,20 @@
                                   else the release's .sha256 file), run it silently, quit the app; the installer puts
                                   the new version in place of the old one and opens it again. While a map builds or
                                   an AI answers, it refuses (409, busy) unless force is set.
+                                  macOS: the same with CodeMap-<latest>-mac-<arm64|x64>.dmg and mac_update.py.
 
 Only the public "latest release" API and the release's own files are used; no login, nothing sent besides a plain
-User-Agent. The installer name must stay CodeMap-Setup-X.Y.Z.exe: installed versions find it by that name.
+User-Agent. The file names must stay as in ASSETS: installed versions find the new one by that name.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -29,7 +32,9 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 API = "https://api.github.com/repos/{repo}/releases/latest"
-ASSET = "CodeMap-Setup-{v}.exe"
+ASSETS = {"win": "CodeMap-Setup-{v}.exe", "mac-arm64": "CodeMap-{v}-mac-arm64.dmg", "mac-x64": "CodeMap-{v}-mac-x64.dmg"}
+KIND = "win" if sys.platform != "darwin" else "mac-arm64" if platform.machine() == "arm64" else "mac-x64"
+MAC_CA = "/etc/ssl/cert.pem"   # the packaged Python looks for certificates where Python was on the build machine
 CHECK_EVERY = 3600          # seconds between automatic checks (60 unauthenticated API calls per hour per IP)
 FORCE_GAP = 10              # a forced check (button) again within this many seconds reuses the last answer
 MAX_BYTES = 1024 ** 3
@@ -65,7 +70,7 @@ def summarize(data: dict, repo: str) -> dict:
     prefix = f"https://github.com/{repo}/releases/download/"
     assets = [a for a in data.get("assets") or [] if isinstance(a, dict)]
     by_name = {a.get("name"): a for a in assets if str(a.get("browser_download_url") or "").startswith(prefix)}
-    asset = by_name.get(ASSET.format(v=latest))
+    asset = by_name.get(ASSETS[KIND].format(v=latest))
     size = int((asset or {}).get("size") or 0)
     if asset is not None and not 0 < size <= MAX_BYTES:
         asset = None
@@ -79,6 +84,11 @@ def summarize(data: dict, repo: str) -> dict:
         out.update(url=asset["browser_download_url"], size=size, sha256=digest.group(1).lower() if digest else None,
                    sha256_url=side["browser_download_url"] if side and not digest else None)
     return out
+
+
+def _open(req, timeout=None):
+    ctx = ssl.create_default_context(cafile=MAC_CA) if sys.platform == "darwin" and os.path.isfile(MAC_CA) else None
+    return urllib.request.urlopen(req, timeout=timeout, context=ctx)
 
 
 def friendly(ex: Exception) -> str:
@@ -97,12 +107,15 @@ def friendly(ex: Exception) -> str:
 
 
 class Updater:
-    def __init__(self, repo: str | None, current: str | None, quit_app, busy=lambda: "", urlopen=None, run=None):
+    def __init__(self, repo: str | None, current: str | None, quit_app, busy=lambda: "", urlopen=None, run=None,
+                 installer=None):
         """busy() → "" or why updating now would cut work short (a map building, an AI answering).
+        installer: mac_update.MacInstaller on macOS; None = run the downloaded Windows installer.
         urlopen / run (subprocess.Popen) are swapped in by the tests."""
         self.repo, self.current, self.quit_app, self.busy = repo, current, quit_app, busy
-        self.urlopen = urlopen or urllib.request.urlopen
-        self.run = run or (lambda args: subprocess.Popen(args, close_fds=True))
+        self.urlopen = urlopen or _open
+        self.run = run or (lambda args: subprocess.Popen(args, close_fds=True, start_new_session=os.name != "nt"))
+        self.installer = installer
         self.lock = threading.Lock()
         self.checked_at, self.release, self.check_error = 0.0, None, ""
         self.state, self.progress, self.msg = "idle", 0, ""   # idle | downloading | starting | error
@@ -158,7 +171,10 @@ class Updater:
         if not info.get("available"):
             return 409, {"error": "Không có bản mới."}
         if info.get("kind") != "installer":
-            return 409, {"error": "Bản này không có bộ cài cho Windows. Tải từ trang GitHub."}
+            return 409, {"error": "Bản này không có bộ cài cho máy này. Tải từ trang GitHub."}
+        cannot = self.installer.blocked() if self.installer else ""
+        if cannot:
+            return 409, {"error": cannot}
         why = "" if force else self.busy()
         if why:
             return 409, {"error": why, "busy": why}
@@ -187,7 +203,7 @@ class Updater:
             expected = self._expected_sha(rel)
             folder = self.folder()
             folder.mkdir(parents=True, exist_ok=True)
-            final = folder / ASSET.format(v=rel["latest"])
+            final = folder / ASSETS[KIND].format(v=rel["latest"])
             part = final.with_suffix(".part")
             h, done = hashlib.sha256(), 0
             with self._get(rel["url"], 30) as r, open(part, "wb") as f:
@@ -209,11 +225,13 @@ class Updater:
                 raise RuntimeError("mã SHA-256 của file tải về không khớp, đã hủy cài đặt")
             os.replace(part, final)
             part = None
-            self.state, self.progress, self.msg = "starting", 100, "Đang mở bộ cài…"
+            self.state, self.progress = "starting", 100
+            self.msg = self.installer.message if self.installer else "Đang mở bộ cài…"
             # silent install over the old version; the installer closes what is left of this app and opens the new
             # one (installer.iss [Run] … Check: WizardSilent). Changing these switches only affects the NEXT update:
             # the running (old) app is the one that starts the installer.
-            self.run([str(final), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"])
+            self.run(self.installer.prepare(final, rel["latest"]) if self.installer else
+                     [str(final), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"])
             time.sleep(1.5)
             self.quit_app()
         except Exception as ex:  # noqa: BLE001

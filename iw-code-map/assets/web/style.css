@@ -1053,3 +1053,13 @@ body:has(.modal:not([hidden])) #buddy:not(.busy) { z-index: 51; }
 .bd-mark { position: fixed; z-index: 97; pointer-events: none; box-sizing: border-box; border: 3px dashed #f2b632; box-shadow: 0 0 0 2px rgba(12, 13, 17, .55); transition: opacity .45s steps(4); }
 .bd-mark.out { opacity: 0; }
 @media (prefers-reduced-motion: reduce) { .bd-more { animation: none; } }
+
+/* ---------- an AI outside (link.js): what it just showed, and "Kết nối AI" in the help dialog ---------- */
+.ai-toast { position: absolute; left: 50%; bottom: 44px; transform: translateX(-50%); z-index: 30; display: flex; align-items: center; gap: 10px; max-width: calc(100% - 32px); padding: 6px 6px 6px 14px; background: var(--card); color: var(--ink); border: 1px solid var(--accent); border-radius: 10px; box-shadow: 0 6px 20px rgba(0, 0, 0, .25); font-size: 13px; }
+.ai-toast b { overflow-wrap: anywhere; }
+[data-style="block"] .ai-toast { border: 3px solid var(--edge); border-radius: 0; box-shadow: var(--bevel), var(--shadow); }
+.ai-list { display: grid; gap: 8px; margin: 8px 0; }
+.ai-row { display: grid; grid-template-columns: 110px 1fr 120px; align-items: center; gap: 10px; min-height: 34px; }
+.ai-row .btn { justify-content: center; }
+.ai-st { color: var(--muted); }
+.ai-st.on { color: var(--type); font-weight: 600; }

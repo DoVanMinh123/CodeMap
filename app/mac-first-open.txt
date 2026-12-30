@@ -1,0 +1,14 @@
+CodeMap cho macOS
+
+1. Kéo CodeMap vào thư mục Applications (trong cửa sổ này), rồi mở nó từ Applications.
+
+2. Lần đầu macOS sẽ chặn vì app chưa có chữ ký của Apple. Bấm Done (Xong), KHÔNG bấm Move to Trash.
+
+3. Mở System Settings › Privacy & Security (Cài đặt hệ thống › Quyền riêng tư & Bảo mật), kéo xuống cuối,
+   bấm Open Anyway (Vẫn mở) cạnh dòng CodeMap, rồi xác nhận.
+
+Chỉ phải làm một lần. Các bản cập nhật cài từ trong app không bị hỏi lại.
+
+Quen dùng Terminal thì thay bước 2 và 3 bằng một lệnh:
+
+   xattr -dr com.apple.quarantine /Applications/CodeMap.app

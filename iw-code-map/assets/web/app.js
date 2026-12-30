@@ -95,7 +95,7 @@ const pathHtml = (f, line) => {
 function vscodeUrl(f, line) {
   const root = (state.meta?.root || "").replace(/\\/g, "/").replace(/\/$/, "");
   const path = (root + "/" + f).split("/").map(encodeURIComponent).join("/").replace(/^([A-Za-z])%3A/, "$1:");
-  return `vscode://file/${path}:${line || 1}`;
+  return `vscode://file/${path.replace(/^\//, "")}:${line || 1}`;
 }
 async function api(path, params = {}) {
   const qs = new URLSearchParams(params).toString();

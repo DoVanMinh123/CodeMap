@@ -29,13 +29,23 @@
       window.addEventListener("pywebviewready", () => { clearTimeout(t); res(window.pywebview.api); }, { once: true });
     });
   }
-  // a different project than last time: the chat of the old one must not show here
+  // a different project than last time: the chat of the old one must not show here; it is put aside and comes back
+  // with its project (the last 3)
   function rememberProject(p) {
-    if (!p) return;
-    if (localStorage.getItem("cm.project") !== p) {
-      localStorage.removeItem("cm.chat");
-      localStorage.setItem("cm.project", p);
-    }
+    const old = localStorage.getItem("cm.project"), aside = "cm.chat@";
+    if (!p || old === p) return;
+    const chat = localStorage.getItem("cm.chat");
+    let back = null;
+    try { back = JSON.parse(localStorage.getItem(aside + p) || "null")?.v || null; } catch { /* not ours */ }
+    localStorage.removeItem("cm.chat");
+    localStorage.removeItem(aside + p);
+    const time = (k) => { try { return JSON.parse(localStorage.getItem(k)).t || 0; } catch { return 0; } };
+    Object.keys(localStorage).filter((k) => k.startsWith(aside)).sort((a, b) => time(b) - time(a)).slice(2).forEach((k) => localStorage.removeItem(k));
+    try {
+      if (back) localStorage.setItem("cm.chat", back);
+      if (chat && old) localStorage.setItem(aside + old, JSON.stringify({ t: Date.now(), v: chat }));
+    } catch { /* storage full: the old chat is not kept */ }
+    localStorage.setItem("cm.project", p);
   }
 
   /* ---------- screens ---------- */
@@ -99,7 +109,7 @@
         <p class="st-p">Chọn thư mục project (có <code>Assets</code> và <code>ProjectSettings</code>) hoặc thư mục repo chứa nó.</p>
         <div class="st-pick">
           ${info.app ? `<button class="btn primary" id="stPick">Chọn thư mục…</button><span class="st-or">hoặc dán đường dẫn</span>` : ""}
-          <input id="stPath" type="text" spellcheck="false" placeholder="C:\\đường\\dẫn\\project-unity">
+          <input id="stPath" type="text" spellcheck="false" placeholder="${info.platform === "darwin" ? "/Users/tên/đường/dẫn/project-unity" : "C:\\đường\\dẫn\\project-unity"}">
           <button class="btn" id="stGo">Mở</button>
         </div>
       </div>
@@ -199,6 +209,7 @@
   function watchBuild() {
     clearTimeout(poll);
     const gen = ++pollGen;   // a newer watchBuild() ends this loop, even while its fetch is still out
+    let still = false;       // nothing runs here: look now and then, an AI or a terminal may build the map
     const tick = async () => {
       if (gen !== pollGen) return;
       let st;
@@ -206,8 +217,10 @@
       if (gen !== pollGen) return;
       if (st.state === "idle" && st.generated) { sessionStorage.setItem("cm.fx.built", "1"); location.hash = ""; location.reload(); return; }
       if (st.state === "none") return;
-      if (!el.hidden && $("#stBody")) renderBuild(st.state === "idle" ? null : st);
-      if (st.state === "building" || st.state === "waiting") poll = setTimeout(tick, 1000);
+      const idle = st.state === "idle", busy = st.state === "building" || st.state === "waiting";
+      if (!el.hidden && $("#stBody") && !(idle && still)) renderBuild(idle ? null : st);
+      still = idle;
+      if (busy || idle) poll = setTimeout(tick, busy ? 1000 : 3000);
     };
     tick();
   }
@@ -272,5 +285,6 @@
       return false;
     },
     show: async () => { await refresh(); show("list"); },
+    remember: rememberProject,
   };
 })();

@@ -17,6 +17,9 @@ sealed class CsProj
     public string LangVersion { get; set; } = "";
     public bool Unsafe { get; set; }
 
+    /// <summary>A path written in a csproj, usable on this system (macOS: "Assets\X.cs" → "Assets/X.cs").</summary>
+    static string Local(string p) => System.IO.Path.DirectorySeparatorChar == '/' ? p.Replace('\\', '/') : p;
+
     public static CsProj Load(string path)
     {
         var doc = XDocument.Load(path);
@@ -45,10 +48,11 @@ sealed class CsProj
             switch (e.Name.LocalName)
             {
                 case "Compile" when inc != null:
-                    p.Sources.Add(System.IO.Path.GetFullPath(System.IO.Path.Combine(dir, inc)));
+                    p.Sources.Add(System.IO.Path.GetFullPath(System.IO.Path.Combine(dir, Local(inc))));
                     break;
                 case "Reference":
                     var hint = e.Elements().FirstOrDefault(x => x.Name.LocalName == "HintPath")?.Value.Trim();
+                    if (!string.IsNullOrEmpty(hint)) hint = Local(hint);
                     if (!string.IsNullOrEmpty(hint))
                         p.References.Add(System.IO.Path.IsPathRooted(hint) ? hint : System.IO.Path.GetFullPath(System.IO.Path.Combine(dir, hint)));
                     break;

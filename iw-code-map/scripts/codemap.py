@@ -17,8 +17,8 @@
   python codemap.py home   [THƯ_MỤC | --reset] [--no-move]   xem / đổi chỗ lưu bản đồ (chuyển bản đồ cũ sang)
 
 DIR = thư mục project Unity (có Assets/ và ProjectSettings/) hoặc thư mục repo chứa nó.
-Bản đồ lưu ở %USERPROFILE%\\.iw-code-map\\<tên project>_<mã đường dẫn>\\. Đổi chỗ: lệnh `home <thư mục>` (lưu trong
-%USERPROFILE%\\.iw-code-map.json), hoặc biến môi trường IW_CODEMAP_HOME (thắng lệnh home).
+Bản đồ lưu ở ~/.iw-code-map/<tên project>_<mã đường dẫn>/ (~ = thư mục người dùng). Đổi chỗ: lệnh `home <thư mục>`
+(lưu trong ~/.iw-code-map.json), hoặc biến môi trường IW_CODEMAP_HOME (thắng lệnh home).
 Chỉ đọc project; không ghi gì vào repo.
 """
 from __future__ import annotations
@@ -33,6 +33,7 @@ import shutil
 import subprocess
 import sys
 import time
+import unicodedata
 from datetime import datetime
 from pathlib import Path
 
@@ -100,11 +101,19 @@ def find_project(arg: str | None) -> Path | None:
     return None
 
 
+def _path_key(p: Path) -> str:
+    """A path as text to compare / hash. macOS hands out the same accented name in two spellings (Finder: "e" + accent,
+    Terminal: "é"): one of them, or a project in such a folder would get two maps."""
+    s = os.path.normcase(str(p))
+    return unicodedata.normalize("NFC", s) if runtime.MAC else s
+
+
 def map_dir(project: Path) -> Path:
     """<home>/<project folder name>_<8 hex of the full path>: two clones whose Unity folder has the same name get
     separate maps. A map from the old naming (no hash) is moved over when it belongs to this project."""
-    name = re.sub(r"[^\w.\-]+", "_", project.name)
-    full = os.path.normcase(str(project.resolve()))
+    name = unicodedata.normalize("NFC", project.name) if runtime.MAC else project.name
+    name = re.sub(r"[^\w.\-]+", "_", name)
+    full = _path_key(project.resolve())
     d = home() / f"{name}_{hashlib.sha1(full.encode('utf-8')).hexdigest()[:8]}"
     old = home() / name
     if not d.exists() and (old / "map.json").is_file() and _map_project(old / "map.json") == full:
@@ -127,7 +136,7 @@ def _map_project(map_json: Path) -> str | None:
         return None
     root = Path(json.loads(f'"{r.group(1)}"'))
     proj = json.loads(f'"{p.group(1)}"')
-    return os.path.normcase(str((root / proj).resolve() if proj not in ("", ".") else root.resolve()))
+    return _path_key((root / proj).resolve() if proj not in ("", ".") else root.resolve())
 
 
 def indexer_dir() -> Path:
@@ -178,10 +187,12 @@ def doctor(project_arg: str | None) -> int:
     else:
         line(OK if v >= (3, 9) else BAD, f"Python {v.major}.{v.minor}.{v.micro}", "" if v >= (3, 9) else "cần Python 3.9 trở lên: https://www.python.org/downloads/")
     dotnet = shutil.which("dotnet")
+    get_dotnet = "cài .NET SDK 10: https://dotnet.microsoft.com/download/dotnet/10.0 (hoặc " + (
+        "brew install --cask dotnet-sdk)" if runtime.MAC else "winget install Microsoft.DotNet.SDK.10)")
     if runtime.bundled_indexer():
         line(OK, "Bộ dựng bản đồ C# có sẵn trong app (không cần .NET SDK)")
     elif not dotnet:
-        line(BAD, "Chưa có .NET SDK (lệnh dotnet)", "cài .NET SDK 10: https://dotnet.microsoft.com/download/dotnet/10.0 (hoặc winget install Microsoft.DotNet.SDK.10)")
+        line(BAD, "Chưa có .NET SDK (lệnh dotnet)", get_dotnet)
     else:
         _, out = run([dotnet, "--list-sdks"])
         majors = sorted({int(m) for m in re.findall(r"^(\d+)\.", out, re.M)})
@@ -189,9 +200,11 @@ def doctor(project_arg: str | None) -> int:
             line(OK, f".NET SDK {max(majors)} (có: {', '.join(map(str, majors))})")
         else:
             line(BAD, f".NET SDK chưa có bản 10 (có: {', '.join(map(str, majors)) or 'không'})",
-                 "cài .NET SDK 10: https://dotnet.microsoft.com/download/dotnet/10.0 (hoặc winget install Microsoft.DotNet.SDK.10)")
-    line(OK if shutil.which("git") else WARN, "git" if shutil.which("git") else "Chưa có git",
-         "" if shutil.which("git") else "nên cài git (dùng để tìm prefab/scene nhanh): https://git-scm.com")
+                 get_dotnet)
+    git = runtime.has_git()
+    line(OK if git else WARN, "git" if git else "Chưa có git",
+         "" if git else "nên cài git (dùng để tìm prefab/scene nhanh): " + (
+             "chạy xcode-select --install trong Terminal" if runtime.MAC else "https://git-scm.com"))
     claude, codex = shutil.which("claude"), shutil.which("codex")
     if claude or codex:  # the chat tab needs one of them; having only one is fine
         for exe, name in ((claude, "Claude Code (lệnh claude)"), (codex, "Codex (lệnh codex)")):
@@ -274,6 +287,26 @@ def build_lock(out: Path):
         yield
     finally:
         f.close()
+
+
+def is_building(p: Path) -> bool:
+    """A build of this project's map runs now, started anywhere (build_lock is held). Only looks: Windows refuses to
+    read a locked file, so this never takes the lock from a build about to start."""
+    try:
+        fd = os.open(map_dir(p) / "build.lock", os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        if os.name == "nt":
+            os.read(fd, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return False
+    except OSError:
+        return True
+    finally:
+        os.close(fd)
 
 
 def built_at(p: Path) -> float | None:
@@ -522,6 +555,26 @@ def _maps_in(folder: Path) -> list[Path]:
     return sorted(d for d in folder.iterdir() if d.is_dir() and ((d / "map.json").is_file() or (d / "map.db").is_file()))
 
 
+def _in_use(d: Path) -> bool:
+    """A server shows this map or a build writes it (macOS / Linux: they hold a lock on these files; Windows needs no
+    look, it refuses to rename a folder with an open file)."""
+    if os.name == "nt":
+        return False
+    import fcntl
+    for name in ("server.lock", "build.lock"):
+        try:
+            fd = os.open(d / name, os.O_RDONLY)
+        except OSError:
+            continue
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return True
+        finally:
+            os.close(fd)
+    return False
+
+
 def home_cmd(target: str | None, reset: bool, move: bool) -> int:
     old = home()
     if not target and not reset:
@@ -552,6 +605,8 @@ def home_cmd(target: str | None, reset: bool, move: bool) -> int:
         for d in maps:
             probe = d.with_name(d.name + ".cm-move-check")
             try:
+                if _in_use(d):
+                    raise OSError("in use")
                 os.rename(d, probe)
                 os.rename(probe, d)
             except OSError:
@@ -598,8 +653,13 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     hp = sub.add_parser("home", help="xem / đổi chỗ lưu bản đồ")
     hp.add_argument("folder", nargs="?", help="thư mục mới để lưu bản đồ (bỏ trống = chỉ xem)")
-    hp.add_argument("--reset", action="store_true", help="về chỗ mặc định %%USERPROFILE%%\\.iw-code-map")
+    hp.add_argument("--reset", action="store_true", help="về chỗ mặc định ~/.iw-code-map")
     hp.add_argument("--no-move", action="store_true", help="không chuyển bản đồ cũ sang chỗ mới")
+    mp = sub.add_parser("mcp", help="server MCP cho Claude Code / Codex (AI tự chạy lệnh này, xem lệnh connect)")
+    mp.add_argument("--project", help="luôn dùng project này (mặc định: project của thư mục AI đang mở)")
+    cp = sub.add_parser("connect", help="nối CodeMap vào Claude Code / Codex qua MCP (bỏ trống = xem đang nối chưa)")
+    cp.add_argument("ai", nargs="?", choices=("claude", "codex", "all"))
+    cp.add_argument("--off", action="store_true", help="gỡ ra")
     for name in ("doctor", "build", "status", "serve", "search", "node", "usages", "impact", "trace", "changes",
                  "context", "query"):
         sp = sub.add_parser(name)
@@ -629,6 +689,12 @@ def main() -> int:
         if a.folder and a.reset:
             sys.exit(f"{BAD} Chọn một: thư mục mới hoặc --reset.")
         return home_cmd(a.folder, a.reset, not a.no_move)
+    if a.cmd == "mcp":
+        import mcp_server
+        return mcp_server.main(a.project)
+    if a.cmd == "connect":
+        import connect
+        return connect.main(a.ai or ("all" if a.off else ""), a.off)
     if a.cmd == "doctor":
         return doctor(a.project)
     if a.cmd == "build":

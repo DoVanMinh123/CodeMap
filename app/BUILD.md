@@ -4,22 +4,25 @@ Cho người duy trì công cụ. Người dùng app đọc [README.md](README.m
 
 ## Cách làm
 
-App = trang web của skill (`iw-code-map/assets/web`) trong cửa sổ **WebView2** (thư viện **pywebview**), chạy chung **một server** với skill (`iw-code-map/scripts/server.py`). Không có code riêng cho app ngoài vỏ cửa sổ:
+App = trang web của skill (`iw-code-map/assets/web`) trong một cửa sổ riêng (thư viện **pywebview**; Windows dùng **WebView2**, macOS dùng WebKit có sẵn), chạy chung **một server** với skill (`iw-code-map/scripts/server.py`). Không có code riêng cho app ngoài vỏ cửa sổ:
 
 | File | Việc |
 | --- | --- |
 | `app.py` | Mở server trong cùng tiến trình (cổng 8780 trở lên, `app_mode=True`), mở lại project lần trước nếu `map.db` đã sẵn, mở cửa sổ. `Api.pick_folder` (hộp chọn thư mục) và `Api.open_url` (link VS Code / web mở ra ngoài) cho trang gọi qua `window.pywebview.api`. |
-| `cli.py` | `codemap-cli.exe`: mọi lệnh của `codemap.py`; `--run <bước>` chạy một bước làm tiến trình riêng (`unity_wiring` khi dựng, `mcp_map` cho Hỏi AI). |
+| `cli.py` | `codemap-cli.exe`: mọi lệnh của `codemap.py`; `--run <bước>` chạy một bước làm tiến trình riêng (`unity_wiring` khi dựng, `mcp_map` cho Hỏi AI); `mcp` = server MCP cho Claude Code / Codex (`mcp_server.py`). |
 | `codemap.spec` | PyInstaller: hai exe chung một thư mục; trong `_internal/` có web, luật chat, mã nguồn indexer (để mã băm khớp với skill → dùng lại bản đồ cũ được) và indexer self-contained. |
-| `installer.iss` | Inno Setup: cài cho riêng người dùng (`%LOCALAPPDATA%\Programs\CodeMap`), không cần admin. |
-| `build.ps1` | Làm cả 5 bước bên dưới. |
-| `make_icon.py` | Vẽ lại `codemap.ico` (cần Pillow). |
+| `installer.iss` | Inno Setup: cài cho riêng người dùng (`%LOCALAPPDATA%\Programs\CodeMap`), không cần admin. `CloseApplications=force`: Claude Code / Codex giữ `codemap-cli.exe mcp` chạy suốt phiên, bộ cài phải tắt được nó mới thay được file. Gỡ cài thì chạy `connect all --off`. |
+| `build.ps1` | Windows: làm cả 5 bước bên dưới. |
+| `build.sh` | macOS: 5 bước tương tự, ra `CodeMap.app` + `.dmg`. |
+| `mac_update.py` | macOS: thay app đang cài bằng bản trong `.dmg` (xem mục Tự cập nhật). |
+| `mac-first-open.txt` | Hướng dẫn mở lần đầu, nằm trong `.dmg`. |
+| `make_icon.py` | Vẽ lại `codemap.ico` và `codemap.icns` (cần Pillow). |
 | `updater.py` | Kiểm tra và cài bản mới từ GitHub Releases (xem mục Tự cập nhật). |
-| `tests/` | Test của `updater.py` với mạng giả: `python -m unittest discover -s app/tests -v` (Actions chạy trước khi build). |
+| `tests/` | Test của `updater.py` với mạng giả: `python -m unittest discover -s app/tests -v` (Actions chạy trước khi build). `smoke_mac.py`: chạy thử `CodeMap.app` vừa đóng gói. |
 
 Phần dùng chung với skill nằm ở `iw-code-map/scripts/runtime.py`: chỗ của asset/indexer, cách chạy bước con (`python x.py` hay `codemap-cli.exe --run x`), và tắt cửa sổ console của tiến trình con khi chạy trong app.
 
-## Build
+## Build trên Windows
 
 Máy build cần: Python 3.11+, .NET SDK 10, mạng lần đầu.
 
@@ -35,6 +38,25 @@ powershell -File app\build.ps1 -Version 1.0.0
 
 Máy chặn chạy script PowerShell thì thêm `-ExecutionPolicy Bypass` (chỉ cho lần chạy này).
 
+## Build trên Mac (vd Mac mini)
+
+Máy build cần: macOS 14+, Python 3.11+, .NET SDK 10, mạng lần đầu.
+
+```bash
+brew install python@3.13 && brew install --cask dotnet-sdk     # chưa có thì cài
+bash app/build.sh --version 1.0.0 --test
+```
+
+Ra `app/dist/CodeMap.app` và `app/dist/CodeMap-<version>-mac-<arm64|x64>.dmg`, đúng loại chip của máy đang build (mỗi chip một bản, vì phần đọc C# và Python đi kèm là mã máy). App tự build trên máy mình thì macOS không chặn, mở được luôn. `--skip-dmg`: chỉ cần `.app`. `--test`: chạy `tests/smoke_mac.py` (app mở lên vài giây rồi tự đóng; dữ liệu nằm trong thư mục tạm).
+
+Khác Windows ở đâu:
+
+- Ba chương trình `CodeMap`, `codemap-cli`, `CodeMapIndexer` nằm trong `CodeMap.app/Contents/MacOS`. Indexer được chép vào **sau** PyInstaller rồi ký lại cả app: PyInstaller sửa file chương trình khi đóng gói, làm hỏng file đơn của .NET.
+- Chữ ký là loại "ad-hoc" (`codesign --sign -`): đủ để chip Apple chịu chạy, không đủ để Gatekeeper tin, nên người dùng phải bấm **Open Anyway** lần đầu. Muốn hết cảnh báo phải có tài khoản Apple Developer (99 USD/năm): ký Developer ID + hardened runtime (cần quyền `com.apple.security.cs.allow-jit` cho .NET) rồi notarize.
+- App mở từ Finder chỉ có PATH tối thiểu và không có biến trong `~/.zshrc`: `runtime.mac_environment()` thêm các chỗ hay gặp (Homebrew, `~/.local/bin`…) và hỏi shell của người dùng ở nền, để thấy `claude`, `codex`, `git`.
+- macOS cho đổi tên thư mục đang mở, nên `server.lock` / `build.lock` được khóa bằng `flock` để lệnh `home` không chuyển bản đồ đang dùng.
+- `bundle_identifier` trong `codemap.spec` phải giữ nguyên: cài đặt của trang và quyền đọc thư mục gắn với nó.
+
 ## Kiểm tra trước khi phát hành
 
 - Bản đồ app dựng phải **giống hệt** bản skill dựng (trừ `generated` và các số giây): dựng cùng project bằng `codemap-cli.exe build` và `python codemap.py build` với hai `IW_CODEMAP_HOME` khác nhau, so `map.json`.
@@ -46,10 +68,12 @@ Máy chặn chạy script PowerShell thì thêm `-ExecutionPolicy Bypass` (chỉ
 
 `.github/workflows/release.yml`, chạy khi đẩy tag `vX.Y.Z` hoặc `X.Y.Z` (cách đẩy: README trang đầu repo):
 
+Job `mac` chạy song song với `build`: `macos-15` (chip Apple) và `macos-15-intel`, mỗi máy chạy test, `build.sh … --test` rồi đưa `.dmg` lên Artifacts, kèm ảnh chụp cửa sổ app (`screenshot-mac-*`). `release` chỉ chạy khi cả ba bản đều đạt.
+
 1. Job `build` (windows-latest, chỉ quyền đọc): lấy phiên bản từ tag (không đúng dạng `1.2.3` thì dừng), chạy test, `build.ps1 -Version <tag> -UpdateRepo <repo>`, đưa bộ cài lên Artifacts. Bấm tay (Run workflow) thì chỉ làm job này, phiên bản 0.0.0.
 2. Job `release` (ubuntu, quyền ghi riêng): tạo file `.sha256`, tạo Release **nháp** (ghi chú = nội dung tag; tag không ghi chú thì `--generate-notes`), đưa file lên, rồi công bố và đánh dấu Latest. Release đã có sẵn (tạo tay) thì chỉ thay file.
 
-Phiên bản lấy từ tag nên không có chuyện quên nâng số trong code. **Tên bộ cài phải giữ `CodeMap-Setup-X.Y.Z.exe`**: bản đã cài tìm bộ cài theo đúng tên đó.
+Phiên bản lấy từ tag nên không có chuyện quên nâng số trong code. **Tên file phải giữ `CodeMap-Setup-X.Y.Z.exe`, `CodeMap-X.Y.Z-mac-arm64.dmg`, `CodeMap-X.Y.Z-mac-x64.dmg`**: bản đã cài tìm bản mới theo đúng tên đó (`ASSETS` trong `updater.py`).
 
 ## Tự cập nhật
 
@@ -58,6 +82,7 @@ Phiên bản lấy từ tag nên không có chuyện quên nâng số trong code
 - Hỏi `api.github.com/repos/<repo>/releases/latest` (không đăng nhập: GitHub cho 60 lần/giờ mỗi IP): khi mở trang rồi tối đa 1 lần/giờ; trang hỏi lại mỗi 6 giờ; nút **Kiểm tra cập nhật** (hộp ? → Phiên bản) hỏi ngay (bấm lại trong 10 giây dùng kết quả cũ). Tắt "Tự kiểm tra bản mới" thì trang chỉ hỏi khi bấm nút.
 - Chỉ nhận: Release không phải nháp/pre-release, tag `X.Y.Z`, file tên đúng `CodeMap-Setup-<tag>.exe`, link bắt đầu bằng `https://github.com/<repo>/releases/download/`, cỡ 1 byte – 1 GB. Không có file như vậy thì hộp cập nhật chỉ có nút **Tải từ GitHub**.
 - Cài: kiểm việc dở (đang dựng bản đồ, AI đang trả lời) → hỏi người dùng trước; tải vào `%TEMP%\CodeMap-update\*.part` (link sau chuyển hướng phải là `github.com` / `*.githubusercontent.com`), dừng nếu lớn hơn cỡ GitHub báo, kiểm SHA-256 (`digest` của GitHub, không có thì file `.sha256` của Release; không có cả hai thì không cài), rồi chạy bộ cài `/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS` và đóng app; bộ cài mở lại app (`installer.iss`, `Check: WizardSilent`).
+- macOS (`mac_update.py`): tải và kiểm SHA-256 như trên, rồi mở `.dmg` ẩn, chép app mới ra cạnh app cũ, kiểm số phiên bản + `codesign --verify`, chạy một script chờ app thoát, đổi hai thư mục rồi mở lại. Đổi không được (macOS chặn) thì trả app cũ về chỗ và mở `.dmg` cho người dùng tự kéo. App chạy từ `.dmg` hoặc từ bản sao chỉ đọc macOS tạo cho app mở trong Downloads thì từ chối ngay, bảo kéo vào Applications.
 - "Bỏ qua bản này": thẻ không nhắc bản đó nữa (`cm.upd.skip`), bấm Kiểm tra cập nhật vẫn hiện. `cm.upd.auto` = `off` khi tắt tự kiểm tra.
 - Đổi cách chạy bộ cài (tham số ở `_run`) chỉ có hiệu lực **từ lần cập nhật sau**: bản đang chạy (cũ) mới là bản gọi bộ cài.
 

@@ -1,7 +1,7 @@
-# Build the CodeMap app installer; publish it as a GitHub Release when a version tag is pushed:
+# Build the CodeMap app for Windows and macOS (Apple silicon, Intel); publish them as a GitHub Release when a version tag is pushed:
 #   git tag -a v1.1.0 -m "release notes"  &&  git push origin main v1.1.0      (tag "1.1.0" works too)
-# Actions → Release → Run workflow = test build only (installer under Artifacts, no Release; its version is 0.0.0, so
-# installed it always offers the latest release: handy to try the update card).
+# Actions → Release → Run workflow = test build only (files under Artifacts, no Release; their version is 0.0.0, so
+# installed they always offer the latest release: handy to try the update card).
 # The app checks this repo's latest release on start and offers to install it (app/updater.py).
 name: Release
 
@@ -53,8 +53,56 @@ jobs:
           path: app/dist/CodeMap-Setup-${{ steps.ver.outputs.version }}.exe
           if-no-files-found: error
 
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, arch: arm64 }         # Apple silicon (M1 and later)
+          - { os: macos-15-intel, arch: x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: ver
+        name: Version from the tag
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '0.0.0' }}
+        run: echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"      # build.sh refuses anything but 1.2.3
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Tests (update check)
+        run: python -m unittest discover -s app/tests -v
+
+      - name: Build app + .dmg, then try them
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          SMOKE_SCREENSHOT: ${{ runner.temp }}/codemap-window.png
+        run: bash app/build.sh --version "$VERSION" --update-repo "$GITHUB_REPOSITORY" --test
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CodeMap-mac-${{ matrix.arch }}
+          path: app/dist/CodeMap-${{ steps.ver.outputs.version }}-mac-${{ matrix.arch }}.dmg
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshot-mac-${{ matrix.arch }}
+          path: ${{ runner.temp }}/codemap-window.png
+          if-no-files-found: ignore
+
   release:
-    needs: build
+    needs: [build, mac]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -65,12 +113,13 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: CodeMap-Setup
+          pattern: CodeMap-*
+          merge-multiple: true
           path: release
 
       - name: Checksums
         working-directory: release
-        run: for f in *.exe; do sha256sum "$f" > "$f.sha256"; done
+        run: for f in *.exe *.dmg; do sha256sum "$f" > "$f.sha256"; done
 
       - name: Publish release
         env:
@@ -87,7 +136,7 @@ jobs:
           git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
           git tag -l --format='%(contents)' "$TAG" > notes.md
           if [ -n "$(tr -d '[:space:]' < notes.md)" ]; then notes=(--notes-file notes.md); else notes=(--generate-notes); fi
-          # draft → upload → publish: the app never sees a release without its installer
+          # draft → upload → publish: the app never sees a release without its files
           gh release create "$TAG" --draft --verify-tag --title "CodeMap $VERSION" "${notes[@]}"
           gh release upload "$TAG" release/* --clobber
           gh release edit "$TAG" --draft=false --latest

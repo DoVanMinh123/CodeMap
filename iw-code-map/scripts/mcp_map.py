@@ -13,12 +13,11 @@ With --git (chat skills on), also:
   map_diff(path, base?)  the diff of one changed file
   map_context(base?, tokens?)  the code around the change (callers, callees, neighbours) as header lines, ranked
                          and cut to a token budget (context.py)
-Standard library only; speaks newline-delimited JSON-RPC 2.0 on stdin/stdout.
+Standard library only; the wire part is mcp_rpc.py. mcp_server.py offers the same tools to an AI outside the web page.
 """
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from pathlib import Path
 
@@ -26,6 +25,7 @@ sys.dont_write_bytecode = True  # no __pycache__ inside the skill folder
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import changes  # noqa: E402
 import map_text  # noqa: E402
+import mcp_rpc  # noqa: E402
 from server import Store  # noqa: E402
 
 TOOLS = [
@@ -115,7 +115,11 @@ def call(store: Store, name: str, args: dict) -> tuple[str, bool]:
         elif name == "map_node":
             text = map_text.node(store, nid)
         else:
-            text = map_text.usages(store, nid, max(1, min(int(args.get("limit") or 30), 60)))
+            try:
+                limit = int(args.get("limit") or 30)
+            except (TypeError, ValueError):
+                limit = 30
+            text = map_text.usages(store, nid, max(1, min(limit, 60)))
         if text is None:
             return f"Không có nút id '{nid}'. Dùng map_search để lấy id đúng.", True
         return "\n".join(notes + [text]), False
@@ -139,43 +143,8 @@ def main() -> int:
     ap.add_argument("--db", required=True)
     ap.add_argument("--git", action="store_true", help="also offer map_changes / map_diff")
     a = ap.parse_args()
-    tools = TOOLS + (GIT_TOOLS if a.git else [])
     store = Store(Path(a.db))
-    out = sys.stdout.buffer
-
-    def reply(mid, result=None, error=None):
-        msg = {"jsonrpc": "2.0", "id": mid}
-        msg.update({"error": error} if error else {"result": result})
-        out.write(json.dumps(msg, ensure_ascii=False).encode("utf-8") + b"\n")
-        out.flush()
-
-    for raw in sys.stdin.buffer:
-        try:
-            msg = json.loads(raw)
-        except ValueError:
-            continue
-        mid, method, params = msg.get("id"), msg.get("method"), msg.get("params") or {}
-        if mid is None:
-            continue  # notifications (initialized, cancelled…) need no answer
-        try:
-            if method == "initialize":
-                reply(mid, {"protocolVersion": params.get("protocolVersion", "2025-06-18"),
-                            "capabilities": {"tools": {}},
-                            "serverInfo": {"name": "codemap", "version": "1.0"}})
-            elif method == "tools/list":
-                reply(mid, {"tools": tools})
-            elif method == "tools/call":
-                if params.get("name") not in {t["name"] for t in tools}:
-                    raise ValueError(f"không có công cụ {params.get('name')}")
-                text, is_error = call(store, params.get("name", ""), params.get("arguments") or {})
-                reply(mid, {"content": [{"type": "text", "text": text}], "isError": is_error})
-            elif method == "ping":
-                reply(mid, {})
-            else:
-                reply(mid, error={"code": -32601, "message": f"method not found: {method}"})
-        except Exception as ex:  # never crash the chat: report the error to Claude
-            reply(mid, {"content": [{"type": "text", "text": f"Lỗi: {type(ex).__name__}: {ex}"}], "isError": True})
-    return 0
+    return mcp_rpc.serve(TOOLS + (GIT_TOOLS if a.git else []), lambda name, args: call(store, name, args))
 
 
 if __name__ == "__main__":

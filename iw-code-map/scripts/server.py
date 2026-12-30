@@ -47,6 +47,7 @@ import os
 import queue
 import re
 import shutil
+import socketserver
 import sqlite3
 import subprocess
 import sys
@@ -60,8 +61,10 @@ from urllib.parse import parse_qs, urlparse
 
 sys.dont_write_bytecode = True  # no __pycache__ inside the skill folder
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import app_link  # noqa: E402
 import chat  # noqa: E402
 import codemap  # noqa: E402
+import connect  # noqa: E402
 import map_db  # noqa: E402
 import map_text  # noqa: E402
 import runtime  # noqa: E402
@@ -646,7 +649,7 @@ class Rebuilder:
                 cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                 encoding="utf-8", errors="replace", bufsize=1,
                 env=dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1"),
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), **runtime.own_group())
         except OSError as ex:
             self.state, self.msg = "error", str(ex)
             return
@@ -699,16 +702,7 @@ class Rebuilder:
         self._swap()
 
     def kill_build(self):
-        p = self.proc
-        if p and p.poll() is None:
-            try:
-                if os.name == "nt":  # the whole tree: build runs the indexer and the wiring step as children
-                    subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True, timeout=10,
-                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-                if p.poll() is None:
-                    p.kill()
-            except (OSError, subprocess.TimeoutExpired):
-                pass
+        runtime.kill_tree(self.proc)   # build runs the indexer and the wiring step as children
 
     def stop(self):
         """Project closed (another one opened, or the app quits): stop watching and any build in progress."""
@@ -794,20 +788,25 @@ APP_SETTINGS = Path.home() / ".iw-code-map-app.json"   # recent projects of the 
 
 def hold_map_lock(map_path: Path | None):
     """Keep server.lock open next to the shown map: Windows then refuses to rename/move the map folder, so
-    `codemap.py home` cannot move the map away under a running server (map.db is only open during requests)."""
+    `codemap.py home` cannot move the map away under a running server (map.db is only open during requests).
+    macOS / Linux move open files without complaint: there the file is also locked, and `home` looks at the lock."""
     want = map_path.resolve().parent / "server.lock" if map_path else None
     if want == _map_lock["path"]:
         return
     if _map_lock["file"]:
         _map_lock["file"].close()
-        try:
-            _map_lock["path"].unlink()
-        except OSError:
-            pass
+        if os.name == "nt":   # elsewhere this would also take away the file another server has locked
+            try:
+                _map_lock["path"].unlink()
+            except OSError:
+                pass
     _map_lock["path"], _map_lock["file"] = None, None
     if want and want.parent.is_dir():
         try:
             f = open(want, "w", encoding="utf-8")
+            if os.name != "nt":
+                import fcntl
+                fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
             f.write(f"pid {os.getpid()}\n")
             f.flush()
             _map_lock["path"], _map_lock["file"] = want, f
@@ -1002,6 +1001,8 @@ class Handler(BaseHTTPRequestHandler):
     app_mode = False                    # started by the desktop app (it has a folder picker)
     # extra API the desktop app plugs in (its update check): ("GET" | "POST", name) -> fn(dict) -> (dict, status)
     app_api: dict = {}
+    on_show = None                      # the app: get the user's eye after an AI showed something (no focus taken)
+    ai_opened = (0.0, {})               # when an AI outside last switched the project, and what the page is told
     allowed_hosts: set[str] = set()
 
     live_sessions: set[str] = set()     # chat sessions with a `claude -p` / `codex exec` running now
@@ -1063,6 +1064,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(body, code)
         if name == "app-update":   # outside the desktop app: no updates here (not a 404 error in the console)
             return self.json({"enabled": False, "available": False})
+        if name == "connect":
+            return self.json({"engines": connect.status()})
         if name == "chat-info":
             eng = chat.engines()
             return self.json({"available": any(e["available"] for e in eng), "engines": eng,
@@ -1122,13 +1125,16 @@ class Handler(BaseHTTPRequestHandler):
     def _post(self):
         if self.headers.get("Host", "") not in self.allowed_hosts:
             return self.send(403, b"forbidden", "text/plain")
+        path = urlparse(self.path).path
+        if path == "/api/ui":   # an AI outside (app_link.py): needs the key only this user's programs can read
+            if not app_link.key_ok(self.headers.get(app_link.KEY_HEADER, "")):
+                return self.json({"error": "forbidden"}, 403)
         # Only this page may start a chat: same-origin fetch always sends Origin; JSON content type forces
         # a CORS preflight (never answered) for any other site.
-        if self.headers.get("Origin", "") not in {f"http://{h}" for h in self.allowed_hosts}:
+        elif self.headers.get("Origin", "") not in {f"http://{h}" for h in self.allowed_hosts}:
             return self.send(403, b"forbidden origin", "text/plain")
         if not self.headers.get("Content-Type", "").startswith("application/json"):
             return self.send(415, b"json only", "text/plain")
-        path = urlparse(self.path).path
         try:
             n = int(self.headers.get("Content-Length", "0"))
             if n < 0 or n > 64_000:
@@ -1138,6 +1144,23 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"error": "dữ liệu gửi lên không đọc được"}, 400)
         if not isinstance(req, dict):
             return self.json({"error": "dữ liệu gửi lên phải là một object JSON"}, 400)
+        if path == "/api/ui":
+            return self.json(ui_command(str(req.get("action") or ""), req.get("args") if isinstance(req.get("args"), dict) else {}))
+        if path == "/api/ui-next":   # the page waits here for commands from an AI outside
+            page, focus = str(req.get("page") or "")[:80], req.get("focus")
+            if (time.time() - Handler.ai_opened[0] < 60 and isinstance(req.get("shown"), str)
+                    and os.path.normcase(req["shown"]) != os.path.normcase(shown_project())):
+                return self.json({"cmds": [{"id": "", "action": "reload", "args": Handler.ai_opened[1]}]})
+            return self.json({"cmds": app_link.HUB.next(page, focus if isinstance(focus, (int, float)) else 0)})
+        if path == "/api/ui-done":
+            app_link.HUB.answer(str(req.get("id") or ""), {k: v for k, v in req.items() if k != "id"})
+            return self.json({"ok": True})
+        if path == "/api/ui-bye":
+            app_link.HUB.bye(str(req.get("page") or "")[:80])
+            return self.json({"ok": True})
+        if path == "/api/connect":
+            ok, text = connect.switch(str(req.get("engine") or ""), req.get("on") is True)
+            return self.json({"ok": ok, "text": text, "engines": connect.status()})
         if path == "/api/rebuild":
             rb = self.rebuilder
             if rb is None:
@@ -1257,7 +1280,7 @@ class Handler(BaseHTTPRequestHandler):
         elif not (p / "Library" / "ScriptAssemblies").is_dir():
             warn.append("Chưa có Library/ScriptAssemblies: nên mở project trong Unity một lần, không thì vài lời gọi "
                         "không nối được.")
-        if not shutil.which("git"):
+        if not runtime.has_git():
             warn.append("Máy chưa có git: vẫn dựng được nhưng chậm hơn, và không xem được thay đổi chưa commit.")
         try:
             open_project(p)
@@ -1322,16 +1345,71 @@ def _int(v, default: int, lo: int, hi: int) -> int:
     return max(lo, min(int(v), hi)) if v.isascii() and v.isdigit() else default
 
 
+def shown_project() -> str:
+    """The Unity folder of the map being shown ("" = no map), as the page builds it from /api/meta."""
+    s = Handler.store
+    return f"{s.meta['root']}/{s.meta['project']}" if s is not None else ""
+
+
+def ui_command(action: str, args: dict) -> dict:
+    """One command from an AI outside (key checked). Only looking: show something, say what is shown, open a project."""
+    p = Handler.project
+    if action == "info":
+        return {"ok": True, "app": Handler.app_mode, "project": str(p) if p else None, "version": runtime.app_version(),
+                "hasMap": Handler.store is not None, "page": app_link.HUB.has_page()}
+    if action == "state":
+        return app_link.HUB.ask("state", args, wait_page=4)
+    if action == "show":
+        r = app_link.HUB.ask("show", args, wait_page=8)
+    elif action == "open":
+        r = _ui_open(Path(str(args.get("project") or "")), args)
+    else:
+        return {"ok": False, "text": f"không có lệnh {action}"}
+    if r.get("ok") and Handler.on_show:
+        try:
+            Handler.on_show()
+        except Exception:  # noqa: BLE001 — only a hint for the eye
+            pass
+    return r
+
+
+def _ui_open(folder: Path, args: dict) -> dict:
+    if not codemap.is_unity(folder):
+        return {"ok": False, "text": f"{folder} không phải project Unity."}
+    if app_link.HUB.has_page():
+        r = app_link.HUB.ask("may_open", {})       # the user can switch this off in the page
+        if not r.get("ok"):
+            return r
+    now = Handler.project
+    if now is not None and os.path.normcase(str(now)) == os.path.normcase(str(folder)):
+        return {"ok": True, "text": f"CodeMap đang mở sẵn {folder}."}
+    if Handler.rebuilder is not None and Handler.rebuilder.state in ("building", "waiting"):
+        return {"ok": False, "text": f"CodeMap đang dựng bản đồ của {now}. Chờ xong rồi chuyển project."}
+    with Handler.live_lock:
+        if Handler.live_runs:
+            return {"ok": False, "text": "AI trong tab Hỏi AI đang trả lời. Chờ xong rồi chuyển project."}
+    try:
+        open_project(folder)
+    except Exception as ex:  # noqa: BLE001 — e.g. map.db busy in another program
+        return {"ok": False, "text": f"Không mở được bản đồ: {type(ex).__name__}: {ex}"}
+    told = {"project": str(folder), "name": folder.name, "who": str(args.get("who") or "")[:40]}
+    Handler.ai_opened = (time.time(), told)
+    app_link.HUB.tell_all("reload", told)
+    return {"ok": True, "text": f"Đã mở {folder} trong CodeMap." + (
+        "" if Handler.store is not None else " Project này chưa có bản đồ: gọi map_build, xong cửa sổ tự hiện bản đồ.")}
+
+
 def app_info() -> dict:
     p = Handler.project
     return {"app": Handler.app_mode, "project": str(p) if p else None, "name": p.name if p else None,
             "hasMap": Handler.store is not None, "home": str(codemap.home()), "homeSource": codemap.home_source(),
             "homeFixed": bool(os.environ.get("IW_CODEMAP_HOME")), "projects": projects_list(),
-            "cli": runtime.cli_text(), "version": runtime.app_version()}
+            "cli": runtime.cli_text(), "version": runtime.app_version(), "platform": sys.platform}
 
 
 def shutdown():
     """The app is quitting: stop chats and builds, let go of the map."""
+    app_link.unpublish()
     with Handler.live_lock:
         runs = list(Handler.live_runs)
     for run in runs:
@@ -1349,6 +1427,11 @@ class OwnPortServer(ThreadingHTTPServer):
     request_queue_size = 128
     daemon_threads = True
 
+    def server_bind(self):
+        # http.server also looks up this computer's network name here, which can take many seconds on macOS
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
 
 def start_server(port: int, app_mode: bool = False) -> OwnPortServer | None:
     """Listen on 127.0.0.1, the first free port from `port` (10 tries). Serve with serve_forever()."""
@@ -1360,6 +1443,7 @@ def start_server(port: int, app_mode: bool = False) -> OwnPortServer | None:
             continue
         p = server.server_address[1]
         Handler.allowed_hosts = {f"127.0.0.1:{p}", f"localhost:{p}"}
+        app_link.publish(p)
         return server
     return None
 
